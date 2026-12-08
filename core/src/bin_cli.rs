@@ -24,6 +24,10 @@ enum Cmd {
         /// Skip the Claude cleanup step.
         #[arg(long)]
         no_cleanup: bool,
+        /// Start claude only after transcribing, instead of before loading the
+        /// model as the app does when recording starts (for timing comparisons).
+        #[arg(long)]
+        cold: bool,
     },
     /// List microphones.
     Devices,
@@ -36,8 +40,18 @@ enum Cmd {
 fn main() -> Result<()> {
     let cfg = Config::load()?;
     match Cli::parse().command {
-        Cmd::Transcribe { wav, no_cleanup } => {
+        Cmd::Transcribe {
+            wav,
+            no_cleanup,
+            cold,
+        } => {
             let samples = audio::read_wav(&wav)?;
+            let warm = if no_cleanup || cold {
+                None
+            } else {
+                cleanup::prewarm(&cfg);
+                cleanup::take_warm()
+            };
             let t = Instant::now();
             let transcriber = stt::Transcriber::load(&cfg.model)?;
             eprintln!("model loaded in {:.2}s", t.elapsed().as_secs_f32());
@@ -67,9 +81,9 @@ fn main() -> Result<()> {
             if prepared != raw {
                 println!("fixed: {prepared}");
             }
-            if !no_cleanup && cfg.cleanup && !raw.is_empty() {
+            if !no_cleanup && cleanup::wanted(&prepared, &cfg) {
                 let t = Instant::now();
-                match cleanup::clean(&prepared, &cfg) {
+                match cleanup::clean(&prepared, &cfg, warm) {
                     Ok(c) => {
                         eprintln!("claude: {:.2}s", t.elapsed().as_secs_f32());
                         println!("clean: {}", replace::apply(&rules, &c));

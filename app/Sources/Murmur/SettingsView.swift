@@ -231,11 +231,19 @@ private struct CleanupSettings: View {
                     "Give up after \(engine.config.claudeTimeoutSecs) seconds",
                     value: $engine.config.claudeTimeoutSecs, in: 3...60)
                 .disabled(!engine.config.cleanup)
+                Stepper(value: $engine.config.cleanupMinWords, in: 0...20) {
+                    Text(
+                        engine.config.cleanupMinWords == 0
+                            ? "Clean up every dictation"
+                            : "Skip dictations under \(engine.config.cleanupMinWords) words")
+                }
+                .disabled(!engine.config.cleanup)
             } footer: {
                 Text(
                     "Removes filler words and false starts, fixes punctuation and applies spoken formatting. "
                         + "Runs `claude -p` with your Claude Code login; transcripts are sent to Anthropic. "
-                        + "If Claude is slow or fails, the raw transcript is pasted.")
+                        + "If Claude is slow or fails, the raw transcript is pasted. "
+                        + "Skipping short dictations pastes them as transcribed, without waiting for Claude.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -265,7 +273,9 @@ private struct CleanupSettings: View {
                 Text(
                     "Replaces the built-in instructions Claude follows. The transcript arrives in "
                         + "<transcript> tags; tell Claude to reply with the cleaned text only. "
-                        + "Your style is still added after this prompt. Clear it to go back to the built-in one.")
+                        + "Your style is still added after this prompt. Clear it to go back to the built-in one. "
+                        + "The built-in prompt discards replies much longer than the transcript (Claude answering "
+                        + "instead of cleaning up); a custom prompt may ask for longer text, so that check is off.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(!engine.config.cleanup)

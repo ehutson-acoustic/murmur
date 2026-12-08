@@ -36,6 +36,8 @@ pub struct Config {
     pub cleanup_instructions: String,
     /// Exact corrections and snippets applied before and after cleanup.
     pub replacements: Vec<Replacement>,
+    /// Paste transcripts with fewer words than this as they are (0 = always clean up).
+    pub cleanup_min_words: usize,
     /// Paste into the focused app; when off, the text is only copied.
     pub auto_paste: bool,
     /// Put the previous clipboard contents back after pasting.
@@ -66,6 +68,7 @@ impl Default for Config {
             cleanup_prompt: String::new(),
             cleanup_instructions: String::new(),
             replacements: Vec::new(),
+            cleanup_min_words: 0,
             auto_paste: true,
             restore_clipboard: true,
             sounds: true,
@@ -146,6 +149,7 @@ mod tests {
             claude_timeout_secs: 30,
             cleanup_prompt: "Be brief.".into(),
             cleanup_instructions: "No emoji.".into(),
+            cleanup_min_words: 4,
             replacements: vec![
                 Replacement {
                     from: "jira".into(),

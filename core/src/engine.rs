@@ -280,6 +280,7 @@ impl Engine {
             Ok(r) => {
                 *rec = Some((r, started, app.to_string()));
                 drop(rec);
+                cleanup::prewarm(&self.config());
                 self.emit(Event::State {
                     state: State::Recording,
                 });
@@ -331,6 +332,11 @@ impl Engine {
         let secs = samples.len() as f32 / WHISPER_RATE as f32;
         if job.held < MIN_RECORDING_SECS || audio::rms(&samples) < SILENCE_RMS {
             log!("skipped a {secs:.1}s recording: too short or silent");
+            // Its pre-started claude is not needed, unless a newer recording already
+            // replaced it with its own.
+            if self.recording.lock().unwrap().is_none() {
+                cleanup::discard_warm();
+            }
             return;
         }
         if let Err(e) = self.process(&samples, job.app) {
@@ -344,10 +350,13 @@ impl Engine {
             // Dropping the handle also ends the mic thread; no need to wait for the samples.
             rec.stop();
         }
+        cleanup::discard_warm();
         self.settle();
     }
 
     fn process(&self, samples: &[f32], app: String) -> Result<()> {
+        // Owned here so every early return kills it.
+        let warm = cleanup::take_warm();
         let cfg = self.config();
         let transcriber = self
             .model
@@ -372,10 +381,10 @@ impl Engine {
         // Rules go first so Claude sees the right spellings, and again afterwards in
         // case it rephrased. `raw` stays what whisper heard, for the history.
         let prepared = replace::apply(&cfg.replacements, &raw).into_owned();
-        let (text, cleaned) = if cfg.cleanup {
+        let (text, cleaned) = if cleanup::wanted(&prepared, &cfg) {
             self.emit_progress(State::Cleaning);
             let t = Instant::now();
-            match cleanup::clean(&prepared, &cfg) {
+            match cleanup::clean(&prepared, &cfg, warm) {
                 Ok(c) => {
                     log!("claude: {:.2}s", t.elapsed().as_secs_f32());
                     (c, true)
@@ -449,7 +458,7 @@ impl Engine {
             let t = Instant::now();
             // Same replacement passes as a live dictation.
             let prepared = replace::apply(&cfg.replacements, &entry.raw);
-            let updated = match cleanup::clean(&prepared, &cfg) {
+            let updated = match cleanup::clean(&prepared, &cfg, None) {
                 Ok(text) => {
                     let text = replace::apply(&cfg.replacements, &text).into_owned();
                     log!("re-clean: claude {:.2}s", t.elapsed().as_secs_f32());

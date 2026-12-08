@@ -93,7 +93,8 @@ final class SystemStatus {
         if let u = URL(string: url) { NSWorkspace.shared.open(u) }
     }
 
-    /// Same lookup order as the engine (core/src/cleanup.rs).
+    /// Same list and order as `claude_candidates` in core/src/cleanup.rs; keep them in step.
+    /// The engine also tries `claude` on PATH, which an app opened from Finder rarely has.
     private static func findClaude() -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let candidates = [

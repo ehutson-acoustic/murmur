@@ -37,7 +37,7 @@ On first launch, Settings opens with a setup checklist:
 | Microphone | Click **Allow…** |
 | Accessibility | Needed to paste into other apps and to use the fn key. Click **Open Settings…** and turn on Murmur. |
 | Speech model | On the **Speech** tab, use the selected model or download one. `large-v3-turbo-q5_0` is the recommended default. Downloads are pinned to a fixed Hugging Face revision and checked against a SHA-256 before use; models you add to the folder by hand are used as they are. |
-| Claude Code CLI | Found automatically in `~/.local/bin` and the other usual places |
+| Claude Code CLI | Found automatically in `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin` or `/usr/local/bin` |
 
 **Signing:** run `scripts/make-signing-cert.sh` once. It creates a self-signed "Murmur Local Signing" certificate in your login keychain, and `scripts/build-app.sh` signs every build with it, so macOS keeps Murmur's permissions across rebuilds. `$MURMUR_SIGN_IDENTITY` overrides the choice. With no certificate at all, the app is signed ad hoc and you have to turn Accessibility off and on again after each build. Builds use the hardened runtime with only the microphone entitlement (`app/Resources/Murmur.entitlements`).
 
@@ -47,13 +47,14 @@ On first launch, Settings opens with a setup checklist:
 - Press **Esc** while recording to cancel: nothing is transcribed or pasted. Esc is only intercepted while recording.
 - **Hands-free** (General tab, off by default): tap the shortcut (under 0.3 s) to start, tap again to stop and paste. Holding it still works as hold-to-talk. The pill says "tap <shortcut> to finish" while latched. Recordings stop on their own after 10 minutes.
 - A pill near the bottom of the screen shows a live level meter while you speak, then "Transcribing" and "Cleaning up".
+- With cleanup on, Murmur starts `claude` when you start speaking, so it is ready for the transcript when whisper finishes; it is stopped if the recording is discarded.
 - The menu-bar icon is red while recording and orange while working.
 - The **menu** has: Paste Last Dictation, Paste Original Transcript (the raw whisper text of the last dictation, when cleanup changed it), Clean Up Last Dictation Again (re-runs Claude cleanup with the current settings and copies the result instead of pasting), Recent Dictations (choose one to copy it), History…, quick toggles for cleanup, auto-paste, language and microphone, Settings…, and Quit.
 - The **History** window lets you search every dictation, compare it with the original transcript, copy or delete entries, and Clean Up Again (the updated text replaces the entry and is copied, not pasted).
 - **Settings** has five tabs:
   - **General:** shortcut, fn key, hands-free, paste options, sounds, indicator, Open at Login.
   - **Speech:** model download and choice, language, microphone, vocabulary.
-  - **Cleanup:** on/off, Claude model, timeout, your own style instructions, and an optional custom system prompt that replaces the built-in one.
+  - **Cleanup:** on/off, Claude model, timeout, a minimum length below which dictations are pasted without cleanup, your own style instructions, and an optional custom system prompt that replaces the built-in one. With the built-in prompt, a reply much longer than the transcript is discarded as Claude answering instead of cleaning up; a custom prompt skips that check.
   - **Replacements:** exact rules ("when I say" → "write") for spellings and snippets. Matching is case-insensitive, whole-word, longest first; the text is inserted literally (multi-line is fine). Rules run on the transcript before cleanup and again on the result, so they hold even if Claude rephrases; a match that already reads as the replacement is left alone. Punctuation next to a match is kept, except that one trailing `. , ; : ! ?` is dropped after a multi-line snippet (or one ending in `. ! ?`). History keeps what whisper heard in `raw`. Stored as `[[replacements]]` tables with `from` and `to` in `config.toml`.
   - **History:** how many dictations to keep, the data folder, the log.
 
