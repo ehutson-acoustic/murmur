@@ -12,6 +12,8 @@ struct SettingsView: View {
                 .tabItem { Label("Cleanup", systemImage: "sparkles") }
             ReplacementSettings()
                 .tabItem { Label("Replacements", systemImage: "arrow.left.arrow.right") }
+            AppProfileSettings()
+                .tabItem { Label("Apps", systemImage: "square.grid.2x2") }
             HistorySettings()
                 .tabItem { Label("History", systemImage: "clock") }
         }
@@ -336,6 +338,144 @@ private struct ReplacementSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+// MARK: Apps
+
+private struct AppProfileSettings: View {
+    @State private var engine = Engine.shared
+    @State private var running: [String] = []
+
+    var body: some View {
+        Form {
+            ForEach($engine.config.profiles) { $profile in
+                AppProfileSection(profile: $profile, running: running) {
+                    engine.config.profiles.removeAll { $0.id == profile.id }
+                }
+            }
+            Section {
+                Menu {
+                    ForEach(running, id: \.self) { name in
+                        Button(name) { engine.config.profiles.append(AppProfile(apps: [name])) }
+                    }
+                    if !running.isEmpty { Divider() }
+                    Button("Other App") { engine.config.profiles.append(AppProfile()) }
+                } label: {
+                    Label("Add App", systemImage: "plus")
+                }
+                .fixedSize()
+            } footer: {
+                Text(
+                    "Change how dictation behaves in particular apps: the app that has focus when you "
+                        + "press the shortcut decides. Apps are matched by the name macOS shows for them "
+                        + "(separate several with commas). The app’s style is added after Your style on "
+                        + "the Cleanup tab. If an app is listed twice, the first one applies.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { running = Self.runningApps() }
+        .onDisappear(perform: tidy)
+    }
+
+    /// Names of the apps that are open now and have a Dock icon, Murmur excluded.
+    private static func runningApps() -> [String] {
+        let names = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && $0 != NSRunningApplication.current }
+            .compactMap(\.localizedName)
+        return Array(Set(names)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// The apps field keeps what was typed (spaces, a trailing comma) so typing works;
+    /// tidy the names once editing is over.
+    private func tidy() {
+        for i in engine.config.profiles.indices {
+            let apps = engine.config.profiles[i].apps
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            if apps != engine.config.profiles[i].apps { engine.config.profiles[i].apps = apps }
+        }
+    }
+}
+
+private struct AppProfileSection: View {
+    @Binding var profile: AppProfile
+    var running: [String]
+    var delete: () -> Void
+    @State private var engine = Engine.shared
+
+    private var appsText: Binding<String> {
+        Binding(
+            get: { profile.apps.joined(separator: ",") },
+            set: { profile.apps = $0.split(separator: ",", omittingEmptySubsequences: false).map(String.init) })
+    }
+
+    private var title: String {
+        let names = profile.apps.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return names.isEmpty ? "New app" : names.joined(separator: ", ")
+    }
+
+    private var cleansUp: Bool {
+        switch profile.cleanup {
+        case .on: true
+        case .off: false
+        case .inherit: engine.config.cleanup
+        }
+    }
+
+    var body: some View {
+        Section {
+            LabeledContent("Apps") {
+                HStack {
+                    TextField("Apps", text: appsText, prompt: Text("e.g. Slack"))
+                        .labelsHidden()
+                    Menu {
+                        ForEach(running.filter { !profile.apps.contains($0) }, id: \.self) { name in
+                            Button(name) {
+                                profile.apps = profile.apps.filter {
+                                    !$0.trimmingCharacters(in: .whitespaces).isEmpty
+                                } + [name]
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Add an open app")
+                    .disabled(running.isEmpty)
+                }
+            }
+            Toggle("Don’t dictate in these apps", isOn: $profile.block)
+            if !profile.block {
+                Picker("Cleanup", selection: $profile.cleanup) {
+                    Text("As on the Cleanup tab").tag(AppProfile.CleanupMode.inherit)
+                    Text("On").tag(AppProfile.CleanupMode.on)
+                    Text("Off").tag(AppProfile.CleanupMode.off)
+                }
+                TextField(
+                    "Style", text: $profile.instructions,
+                    prompt: Text("e.g. Terse and lowercase, no full stop at the end."), axis: .vertical
+                )
+                .lineLimit(2...4)
+                .disabled(!cleansUp)
+                Picker("After dictating", selection: $profile.paste) {
+                    Text("As on the General tab").tag(AppProfile.PasteMode.inherit)
+                    Text("Paste").tag(AppProfile.PasteMode.paste)
+                    Text("Copy only").tag(AppProfile.PasteMode.copy)
+                }
+            }
+        } header: {
+            HStack {
+                Text(title)
+                Spacer()
+                Button("Delete", role: .destructive, action: delete)
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+            }
+        }
     }
 }
 

@@ -15,6 +15,27 @@ struct Replacement: Codable, Equatable, Identifiable {
     static func == (a: Replacement, b: Replacement) -> Bool { a.from == b.from && a.to == b.to }
 }
 
+/// Overrides for dictations into particular apps (`AppProfile` in config.rs).
+struct AppProfile: Codable, Equatable, Identifiable {
+    enum CleanupMode: String, Codable { case inherit, on, off }
+    enum PasteMode: String, Codable { case inherit, paste, copy }
+
+    var id = UUID()
+    /// App names as macOS shows them, matched case-insensitively.
+    var apps: [String] = []
+    var cleanup: CleanupMode = .inherit
+    var instructions = ""
+    var paste: PasteMode = .inherit
+    var block = false
+
+    private enum CodingKeys: String, CodingKey { case apps, cleanup, instructions, paste, block }
+
+    static func == (a: AppProfile, b: AppProfile) -> Bool {
+        a.apps == b.apps && a.cleanup == b.cleanup && a.instructions == b.instructions
+            && a.paste == b.paste && a.block == b.block
+    }
+}
+
 struct Config: Codable, Equatable {
     var model: String
     var hotkeyKeyCode: UInt32
@@ -36,6 +57,7 @@ struct Config: Codable, Equatable {
     var showIndicator: Bool
     var historyLimit: Int
     var handsFree: Bool
+    var profiles: [AppProfile]
 }
 
 struct Dictation: Codable, Identifiable, Hashable {
@@ -138,7 +160,7 @@ final class Engine {
             model: "", hotkeyKeyCode: 49, hotkeyModifiers: 2048, inputDevice: "", language: "en",
             vocabulary: "", cleanup: true, claudeModel: "haiku", claudeTimeoutSecs: 15,
             cleanupPrompt: "", cleanupInstructions: "", replacements: [], cleanupMinWords: 0, localTidy: true, autoPaste: true, restoreClipboard: true, sounds: true,
-            showIndicator: true, historyLimit: 500, handsFree: false)
+            showIndicator: true, historyLimit: 500, handsFree: false, profiles: [])
     }
 
     func start() {

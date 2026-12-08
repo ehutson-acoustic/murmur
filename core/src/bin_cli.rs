@@ -28,6 +28,13 @@ enum Cmd {
         /// model as the app does when recording starts (for timing comparisons).
         #[arg(long)]
         cold: bool,
+        /// Apply the profile for this app, as if it had focus when recording started.
+        #[arg(long)]
+        app: Option<String>,
+        /// Use the `[[profiles]]` from this TOML file instead of the config's,
+        /// to try profiles without editing the config file.
+        #[arg(long)]
+        profiles: Option<PathBuf>,
     },
     /// List microphones.
     Devices,
@@ -44,7 +51,26 @@ fn main() -> Result<()> {
             wav,
             no_cleanup,
             cold,
+            app,
+            profiles,
         } => {
+            let mut cfg = cfg;
+            if let Some(path) = profiles {
+                let text = std::fs::read_to_string(&path)?;
+                cfg.profiles = toml::from_str::<Config>(&text)?.profiles;
+            }
+            let app = app.unwrap_or_default();
+            if cfg.profile_for(&app).is_some_and(|p| p.block) {
+                eprintln!("dictation is off in {app}");
+                return Ok(());
+            }
+            let cfg = cfg.for_app(&app);
+            if !app.is_empty() {
+                eprintln!(
+                    "app {app}: cleanup {}, paste {}, instructions {:?}",
+                    cfg.cleanup, cfg.auto_paste, cfg.cleanup_instructions
+                );
+            }
             let samples = audio::read_wav(&wav)?;
             let warm = if no_cleanup || cold {
                 None

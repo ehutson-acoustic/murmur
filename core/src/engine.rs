@@ -243,12 +243,20 @@ impl Engine {
         Ok(())
     }
 
-    /// Hotkey down. `app` is the name of the app that has focus.
+    /// Hotkey down. `app` is the name of the app that has focus; its profile
+    /// applies to this dictation.
     pub fn begin_recording(self: &Arc<Self>, app: &str) {
         let mut rec = self.recording.lock().unwrap();
         if rec.is_some() {
             return;
         }
+        let all = self.config();
+        if all.profile_for(app).is_some_and(|p| p.block) {
+            drop(rec);
+            self.notice(format!("Dictation is off in {}.", app.trim()));
+            return;
+        }
+        let cfg = all.for_app(app);
         if self.model.lock().unwrap().is_none() {
             drop(rec);
             let msg = if self.loading.load(Ordering::SeqCst) > 0 {
@@ -259,7 +267,7 @@ impl Engine {
             self.notice(msg);
             return;
         }
-        let device = self.cfg.lock().unwrap().input_device.clone();
+        let device = cfg.input_device.clone();
         let me = Arc::downgrade(self);
         let started = Instant::now();
         let capped = AtomicBool::new(false);
@@ -280,7 +288,7 @@ impl Engine {
             Ok(r) => {
                 *rec = Some((r, started, app.to_string()));
                 drop(rec);
-                cleanup::prewarm(&self.config());
+                cleanup::prewarm(&cfg);
                 self.emit(Event::State {
                     state: State::Recording,
                 });
@@ -357,7 +365,7 @@ impl Engine {
     fn process(&self, samples: &[f32], app: String) -> Result<()> {
         // Owned here so every early return kills it.
         let warm = cleanup::take_warm();
-        let cfg = self.config();
+        let cfg = self.config().for_app(&app);
         let transcriber = self
             .model
             .lock()
@@ -444,8 +452,9 @@ impl Engine {
     }
 
     /// Runs Claude cleanup again on an entry's raw transcript with the current
-    /// settings, on its own thread. Copies the result to the clipboard (no paste),
-    /// updates the entry and reports through `Recleaned`. Leaves `State` alone.
+    /// settings and the profile for its app, on its own thread. Copies the result
+    /// to the clipboard (no paste), updates the entry and reports through
+    /// `Recleaned`. Leaves `State` alone.
     pub fn reclean(self: &Arc<Self>, id: u64) {
         let Some(entry) = self.history.lock().unwrap().get(id) else {
             self.notice("That dictation no longer exists.");
@@ -454,7 +463,7 @@ impl Engine {
         };
         let me = self.clone();
         std::thread::spawn(move || {
-            let cfg = me.config();
+            let cfg = me.config().for_app(&entry.app);
             let t = Instant::now();
             // Same replacement passes as a live dictation.
             let prepared = replace::apply(&cfg.replacements, &entry.raw);

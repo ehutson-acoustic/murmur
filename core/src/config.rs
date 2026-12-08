@@ -54,6 +54,46 @@ pub struct Config {
     /// Tap the shortcut to start and tap again to stop, instead of holding it.
     /// Holding still works as hold-to-talk.
     pub hands_free: bool,
+    /// Per-app overrides, chosen by the app that has focus when recording starts.
+    pub profiles: Vec<AppProfile>,
+}
+
+/// Overrides for dictations into particular apps.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppProfile {
+    /// App names, matched case-insensitively against the focused app's name.
+    pub apps: Vec<String>,
+    pub cleanup: CleanupMode,
+    /// Style instructions for this app, added after the global ones.
+    pub instructions: String,
+    pub paste: PasteMode,
+    /// Never record while this app has focus (password managers).
+    pub block: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupMode {
+    On,
+    Off,
+    /// Use the global setting. Also what an unknown value (from a newer version)
+    /// loads as; serde wants that variant last.
+    #[default]
+    #[serde(other)]
+    Inherit,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PasteMode {
+    Paste,
+    /// Only copy to the clipboard.
+    Copy,
+    /// Use the global setting. Also what an unknown value loads as.
+    #[default]
+    #[serde(other)]
+    Inherit,
 }
 
 impl Default for Config {
@@ -79,6 +119,7 @@ impl Default for Config {
             show_indicator: true,
             history_limit: 500,
             hands_free: false,
+            profiles: Vec::new(),
         }
     }
 }
@@ -98,6 +139,49 @@ pub fn config_path() -> PathBuf {
 }
 
 impl Config {
+    /// The first profile that lists `app`, if any. An unknown (empty) app matches none.
+    pub fn profile_for(&self, app: &str) -> Option<&AppProfile> {
+        let app = app.trim();
+        if app.is_empty() {
+            return None;
+        }
+        self.profiles.iter().find(|p| {
+            p.apps
+                .iter()
+                .any(|a| a.trim().to_lowercase() == app.to_lowercase())
+        })
+    }
+
+    /// The settings for one dictation into `app`: these, with its profile's
+    /// overrides applied. The rest of the pipeline only ever sees the result, so
+    /// a warm `claude` started with it matches the one cleanup wants.
+    pub fn for_app(&self, app: &str) -> Config {
+        let mut cfg = self.clone();
+        let Some(p) = self.profile_for(app) else {
+            return cfg;
+        };
+        match p.cleanup {
+            CleanupMode::Inherit => {}
+            CleanupMode::On => cfg.cleanup = true,
+            CleanupMode::Off => cfg.cleanup = false,
+        }
+        let extra = p.instructions.trim();
+        if !extra.is_empty() {
+            let global = cfg.cleanup_instructions.trim();
+            cfg.cleanup_instructions = if global.is_empty() {
+                extra.to_string()
+            } else {
+                format!("{global}\n{extra}")
+            };
+        }
+        match p.paste {
+            PasteMode::Inherit => {}
+            PasteMode::Paste => cfg.auto_paste = true,
+            PasteMode::Copy => cfg.auto_paste = false,
+        }
+        cfg
+    }
+
     /// Loads the config file, writing one with the defaults on first run.
     /// Unknown keys (from older versions) are ignored; missing ones get defaults.
     pub fn load() -> Result<Self> {
@@ -171,6 +255,27 @@ mod tests {
             show_indicator: false,
             history_limit: 7,
             hands_free: true,
+            profiles: vec![
+                AppProfile {
+                    apps: vec!["Slack".into()],
+                    cleanup: CleanupMode::On,
+                    instructions: "Terse, lowercase, casual.".into(),
+                    paste: PasteMode::Inherit,
+                    block: false,
+                },
+                AppProfile {
+                    apps: vec!["Terminal".into(), "iTerm2".into()],
+                    cleanup: CleanupMode::Off,
+                    instructions: String::new(),
+                    paste: PasteMode::Copy,
+                    block: false,
+                },
+                AppProfile {
+                    apps: vec!["1Password".into()],
+                    block: true,
+                    ..AppProfile::default()
+                },
+            ],
         }
     }
 
@@ -251,5 +356,175 @@ mod tests {
         assert!(!cfg.sounds);
         let cfg: Config = serde_json::from_str("{\"future\": [1, 2], \"cleanup\": false}").unwrap();
         assert!(!cfg.cleanup);
+    }
+
+    #[test]
+    fn profiles_round_trip_as_toml_array_of_tables() {
+        let path = temp_path("profiles");
+        let cfg = custom();
+        cfg.save_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[profiles]]"), "{text}");
+        assert!(text.contains("cleanup = \"off\""), "{text}");
+        assert!(text.contains("paste = \"copy\""), "{text}");
+        assert_eq!(Config::load_from(&path).unwrap().profiles, cfg.profiles);
+    }
+
+    #[test]
+    fn older_config_without_profiles_loads() {
+        let path = temp_path("older-profiles");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "cleanup = false\n[[replacements]]\nfrom = \"a\"\nto = \"b\"\n",
+        )
+        .unwrap();
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(cfg.profiles.is_empty());
+        assert!(!cfg.cleanup);
+        assert_eq!(cfg.replacements.len(), 1);
+    }
+
+    #[test]
+    fn profile_fields_take_defaults_and_unknown_modes_inherit() {
+        let cfg: Config = toml::from_str(
+            "[[profiles]]\napps = [\"Mail\"]\n[[profiles]]\ncleanup = \"sometimes\"\npaste = \"type\"",
+        )
+        .unwrap();
+        assert_eq!(cfg.profiles.len(), 2);
+        assert_eq!(cfg.profiles[0].cleanup, CleanupMode::Inherit);
+        assert_eq!(cfg.profiles[0].paste, PasteMode::Inherit);
+        assert!(!cfg.profiles[0].block);
+        assert_eq!(cfg.profiles[1].cleanup, CleanupMode::Inherit);
+        assert_eq!(cfg.profiles[1].paste, PasteMode::Inherit);
+        assert!(cfg.profiles[1].apps.is_empty());
+        let cfg: Config = serde_json::from_str(
+            r#"{"profiles": [{"apps": ["Slack"], "cleanup": "on", "paste": "paste", "block": true}]}"#,
+        )
+        .unwrap();
+        let p = &cfg.profiles[0];
+        assert_eq!(
+            (p.cleanup, p.paste, p.block),
+            (CleanupMode::On, PasteMode::Paste, true)
+        );
+    }
+
+    #[test]
+    fn profile_matches_app_name_case_insensitively() {
+        let cfg = custom();
+        assert_eq!(cfg.profile_for("slack").unwrap().apps, ["Slack"]);
+        assert_eq!(cfg.profile_for(" ITERM2 ").unwrap().apps[0], "Terminal");
+        assert!(cfg.profile_for("1password").unwrap().block);
+        assert!(cfg.profile_for("Slack Beta").is_none());
+        assert!(cfg.profile_for("").is_none());
+        assert!(Config::default().profile_for("Slack").is_none());
+    }
+
+    #[test]
+    fn empty_app_entries_never_match() {
+        let cfg = Config {
+            profiles: vec![AppProfile {
+                apps: vec![" ".into()],
+                block: true,
+                ..AppProfile::default()
+            }],
+            ..Config::default()
+        };
+        assert!(cfg.profile_for("").is_none());
+        assert!(cfg.profile_for(" ").is_none());
+        assert!(cfg.profile_for("Notes").is_none());
+    }
+
+    #[test]
+    fn first_matching_profile_wins() {
+        let cfg = Config {
+            profiles: vec![
+                AppProfile {
+                    apps: vec!["Mail".into()],
+                    instructions: "Formal.".into(),
+                    ..AppProfile::default()
+                },
+                AppProfile {
+                    apps: vec!["mail".into()],
+                    block: true,
+                    ..AppProfile::default()
+                },
+            ],
+            ..Config::default()
+        };
+        assert_eq!(cfg.profile_for("Mail").unwrap().instructions, "Formal.");
+        assert_eq!(cfg.for_app("Mail").cleanup_instructions, "Formal.");
+    }
+
+    #[test]
+    fn for_app_without_a_profile_changes_nothing() {
+        let cfg = custom();
+        assert_eq!(cfg.for_app("Notes"), cfg);
+        assert_eq!(cfg.for_app(""), cfg);
+        assert_eq!(Config::default().for_app("Slack"), Config::default());
+    }
+
+    #[test]
+    fn for_app_applies_cleanup_mode() {
+        let mut cfg = custom();
+        cfg.cleanup = false;
+        assert!(cfg.for_app("Slack").cleanup, "on overrides a global off");
+        cfg.cleanup = true;
+        assert!(
+            !cfg.for_app("Terminal").cleanup,
+            "off overrides a global on"
+        );
+        for global in [true, false] {
+            cfg.cleanup = global;
+            assert_eq!(cfg.for_app("1Password").cleanup, global, "inherit");
+        }
+    }
+
+    #[test]
+    fn for_app_appends_instructions_after_the_global_ones() {
+        let mut cfg = custom();
+        assert_eq!(
+            cfg.for_app("Slack").cleanup_instructions,
+            "No emoji.\nTerse, lowercase, casual."
+        );
+        cfg.cleanup_instructions = "  ".into();
+        assert_eq!(
+            cfg.for_app("Slack").cleanup_instructions,
+            "Terse, lowercase, casual."
+        );
+        // A profile without instructions leaves the global ones alone.
+        cfg.cleanup_instructions = "No emoji.".into();
+        assert_eq!(cfg.for_app("Terminal").cleanup_instructions, "No emoji.");
+    }
+
+    #[test]
+    fn for_app_applies_paste_mode() {
+        let mut cfg = custom();
+        cfg.auto_paste = true;
+        assert!(!cfg.for_app("iTerm2").auto_paste);
+        assert!(cfg.for_app("Slack").auto_paste);
+        cfg.auto_paste = false;
+        assert!(!cfg.for_app("Slack").auto_paste);
+        cfg.profiles[0].paste = PasteMode::Paste;
+        assert!(cfg.for_app("Slack").auto_paste);
+    }
+
+    #[test]
+    fn for_app_leaves_other_settings_alone() {
+        let cfg = custom();
+        let slack = cfg.for_app("Slack");
+        assert_eq!(
+            slack,
+            Config {
+                cleanup: true,
+                cleanup_instructions: slack.cleanup_instructions.clone(),
+                ..cfg.clone()
+            }
+        );
+        // The same app gives the same settings, so the warm claude still matches.
+        assert_eq!(
+            crate::cleanup::system_prompt(&cfg.for_app("SLACK")),
+            crate::cleanup::system_prompt(&slack)
+        );
     }
 }
