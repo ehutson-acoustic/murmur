@@ -44,7 +44,10 @@ if [[ -z "$identity" ]]; then
     | awk -F'"' '/Apple Development/ {print $2; exit}')
 fi
 echo "==> Sign (${identity:-ad-hoc})"
-codesign --force --sign "${identity:--}" --timestamp=none "$app"
+# Hardened runtime: stops other processes injecting code that would inherit the
+# Microphone and Accessibility grants. Works with ad-hoc and self-signed identities too.
+codesign --force --sign "${identity:--}" --timestamp=none --options runtime \
+  --entitlements app/Resources/Murmur.entitlements "$app"
 codesign --verify "$app"
 
 if [[ "${1:-}" == "--install" ]]; then

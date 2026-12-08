@@ -36,10 +36,10 @@ On first launch, Settings opens with a setup checklist:
 |---|---|
 | Microphone | Click **Allow…** |
 | Accessibility | Needed to paste into other apps and to use the fn key. Click **Open Settings…** and turn on Murmur. |
-| Speech model | On the **Speech** tab, use the selected model or download one. `large-v3-turbo-q5_0` is the recommended default. |
+| Speech model | On the **Speech** tab, use the selected model or download one. `large-v3-turbo-q5_0` is the recommended default. Downloads are pinned to a fixed Hugging Face revision and checked against a SHA-256 before use; models you add to the folder by hand are used as they are. |
 | Claude Code CLI | Found automatically in `~/.local/bin` and the other usual places |
 
-**Signing:** run `scripts/make-signing-cert.sh` once. It creates a self-signed "Murmur Local Signing" certificate in your login keychain, and `scripts/build-app.sh` signs every build with it, so macOS keeps Murmur's permissions across rebuilds. `$MURMUR_SIGN_IDENTITY` overrides the choice. With no certificate at all, the app is signed ad hoc and you have to turn Accessibility off and on again after each build.
+**Signing:** run `scripts/make-signing-cert.sh` once. It creates a self-signed "Murmur Local Signing" certificate in your login keychain, and `scripts/build-app.sh` signs every build with it, so macOS keeps Murmur's permissions across rebuilds. `$MURMUR_SIGN_IDENTITY` overrides the choice. With no certificate at all, the app is signed ad hoc and you have to turn Accessibility off and on again after each build. Builds use the hardened runtime with only the microphone entitlement (`app/Resources/Murmur.entitlements`).
 
 ## Use
 
