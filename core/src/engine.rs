@@ -14,6 +14,7 @@ use crate::audio::{self, Recording, WHISPER_RATE};
 use crate::config::Config;
 use crate::history::{Entry, History};
 use crate::paste::Selection;
+use crate::preview::Preview;
 use crate::stt::Transcriber;
 use crate::{cleanup, log, models, paste, replace, tidy};
 
@@ -46,6 +47,11 @@ pub enum Event {
     },
     Level {
         level: f32,
+    },
+    /// Live preview of the words recognised so far while recording; empty clears
+    /// it. For display only: never stored, logged, cleaned up or pasted.
+    Partial {
+        text: String,
     },
     Dictation {
         entry: Entry,
@@ -87,6 +93,8 @@ pub struct Engine {
     /// The recording in progress is a voice command. Changed only together with
     /// `recording`, under its lock.
     command_recording: AtomicBool,
+    /// The live preview of the current recording, if enabled. Locked after `recording`.
+    preview: Mutex<Option<Preview>>,
     history: Mutex<History>,
     /// Dictations queued or being processed. They run one at a time, in order.
     busy: AtomicUsize,
@@ -113,6 +121,7 @@ pub fn start(sink: Sink) -> Result<&'static Arc<Engine>> {
         model: Mutex::new(None),
         recording: Mutex::new(None),
         command_recording: AtomicBool::new(false),
+        preview: Mutex::new(None),
         history: Mutex::new(History::load()),
         busy: AtomicUsize::new(0),
         jobs,
@@ -304,6 +313,7 @@ impl Engine {
             }
         }) {
             Ok(r) => {
+                self.start_preview(&r);
                 *rec = Some((r, started, app.to_string()));
                 self.command_recording.store(command, Ordering::SeqCst);
                 drop(rec);
@@ -323,6 +333,52 @@ impl Engine {
         }
     }
 
+    /// Starts the live preview for a recording that just started, if it is enabled.
+    fn start_preview(self: &Arc<Self>, rec: &Recording) {
+        let cfg = self.config();
+        // Nothing would show it without the indicator.
+        if !cfg.live_preview || !cfg.show_indicator {
+            return;
+        }
+        let Some(transcriber) = self.model.lock().unwrap().as_ref().map(|(_, t)| t.clone()) else {
+            return;
+        };
+        let me = Arc::downgrade(self);
+        let preview = Preview::start(
+            rec.tap(),
+            transcriber,
+            cfg.language,
+            cfg.vocabulary,
+            move |text| {
+                if let Some(e) = me.upgrade() {
+                    e.emit(Event::Partial { text: text.into() });
+                }
+            },
+            // Counts and timings only: the preview text never goes to the log.
+            |s| {
+                log!(
+                    "preview: {} passes (longest {:.2}s), {}stopped in {:.2}s",
+                    s.passes,
+                    s.busiest.as_secs_f32(),
+                    if s.aborted { "aborted one, " } else { "" },
+                    s.stop_latency.as_secs_f32()
+                )
+            },
+        );
+        *self.preview.lock().unwrap() = Some(preview);
+    }
+
+    /// Stops the live preview without waiting for it (a running pass is aborted) and
+    /// clears the text. No preview text is emitted after this returns.
+    fn stop_preview(&self) {
+        if let Some(p) = self.preview.lock().unwrap().take() {
+            p.stop();
+            self.emit(Event::Partial {
+                text: String::new(),
+            });
+        }
+    }
+
     /// Hotkey up: transcribe, clean up and paste on the worker thread. Only stops
     /// the microphone here; the slow work happens off the caller's thread.
     pub fn end_recording(self: &Arc<Self>) {
@@ -337,6 +393,7 @@ impl Engine {
                 return;
             }
             let Some(taken) = slot.take() else { return };
+            self.stop_preview();
             (taken, self.command_recording.swap(false, Ordering::SeqCst))
         };
         rec.stop();
@@ -390,6 +447,7 @@ impl Engine {
         let command = {
             let mut slot = self.recording.lock().unwrap();
             if let Some((rec, _, _)) = slot.take() {
+                self.stop_preview();
                 // Dropping the handle also ends the mic thread; no need to wait for the samples.
                 rec.stop();
             }

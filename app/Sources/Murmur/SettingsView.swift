@@ -138,6 +138,8 @@ private struct GeneralSettings: View {
                     .disabled(!engine.config.autoPaste)
                 Toggle("Play sounds", isOn: $engine.config.sounds)
                 Toggle("Show the listening indicator", isOn: $engine.config.showIndicator)
+                Toggle("Show words in the indicator as you speak", isOn: $engine.config.livePreview)
+                    .disabled(!engine.config.showIndicator)
                 Toggle(
                     "Open at login",
                     isOn: Binding(get: { system.openAtLogin }, set: { system.setOpenAtLogin($0) }))

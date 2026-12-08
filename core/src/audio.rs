@@ -47,20 +47,57 @@ fn find_device(name: &str) -> Result<cpal::Device> {
 pub struct Recording {
     stop: mpsc::Sender<()>,
     done: mpsc::Receiver<Vec<f32>>,
+    tap: Tap,
+}
+
+/// Read access to the samples a recording has captured so far, for the live preview.
+/// Cheap to clone; usable from any thread while the recording runs.
+#[derive(Clone)]
+pub struct Tap {
+    samples: Arc<Mutex<Vec<f32>>>,
+    rate: u32,
+}
+
+impl Tap {
+    /// A tap over a buffer filled by someone else (`murmur-cli simulate` feeds a WAV file).
+    pub fn new(samples: Arc<Mutex<Vec<f32>>>, rate: u32) -> Self {
+        Self { samples, rate }
+    }
+
+    /// The last `max_secs` of audio as 16 kHz mono, and the total seconds captured.
+    /// Holds the capture lock only for a copy of the tail; resamples after releasing it.
+    pub fn snapshot(&self, max_secs: f32) -> (Vec<f32>, f32) {
+        let (tail, total) = {
+            let samples = self.samples.lock().unwrap();
+            let start = tail_start(samples.len(), self.rate, max_secs);
+            (samples[start..].to_vec(), samples.len())
+        };
+        (
+            resample(&tail, self.rate, WHISPER_RATE),
+            total as f32 / self.rate as f32,
+        )
+    }
+}
+
+/// Index where the last `max_secs` of a buffer at `rate` begins.
+fn tail_start(len: usize, rate: u32, max_secs: f32) -> usize {
+    let keep = (max_secs.max(0.0) * rate as f32) as usize;
+    len.saturating_sub(keep)
 }
 
 impl Recording {
     /// Starts the microphone. `on_level` gets the input level (RMS, 0..1) every 50 ms.
     pub fn start(device: &str, on_level: impl Fn(f32) + Send + 'static) -> Result<Self> {
         let device_name = device.to_string();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<u32>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (done_tx, done_rx) = mpsc::channel::<Vec<f32>>();
+        let samples = Arc::new(Mutex::new(Vec::new()));
+        let shared = samples.clone();
 
         std::thread::Builder::new()
             .name("murmur-mic".into())
             .spawn(move || {
-                let samples = Arc::new(Mutex::new(Vec::new()));
                 let level = Arc::new(AtomicU32::new(0));
                 let (stream, rate) = match open(&device_name, &samples, &level) {
                     Ok(s) => s,
@@ -69,7 +106,7 @@ impl Recording {
                         return;
                     }
                 };
-                let _ = ready_tx.send(Ok(()));
+                let _ = ready_tx.send(Ok(rate));
                 // Report the level until told to stop (or the handle is dropped).
                 while let Err(mpsc::RecvTimeoutError::Timeout) =
                     stop_rx.recv_timeout(LEVEL_INTERVAL)
@@ -82,13 +119,19 @@ impl Recording {
                 let _ = done_tx.send(resample(&raw, rate, WHISPER_RATE));
             })?;
 
-        ready_rx
+        let rate = ready_rx
             .recv()
             .map_err(|_| anyhow!("microphone thread ended early"))??;
         Ok(Self {
             stop: stop_tx,
             done: done_rx,
+            tap: Tap::new(shared, rate),
         })
+    }
+
+    /// A handle for reading the samples captured so far without stopping the recording.
+    pub fn tap(&self) -> Tap {
+        self.tap.clone()
     }
 
     /// Tells the microphone thread to stop. Returns at once; `finish` collects the samples.
@@ -271,6 +314,27 @@ mod tests {
             // The box filter ramps in over the first samples; check the rest.
             assert!(y[4..y.len() - 1].iter().all(|v| (v - 0.5).abs() < 1e-5));
         }
+    }
+
+    #[test]
+    fn tail_start_keeps_the_last_seconds() {
+        assert_eq!(tail_start(48_000 * 20, 48_000, 8.0), 48_000 * 12);
+        // Shorter than the window: everything.
+        assert_eq!(tail_start(16_000, 48_000, 8.0), 0);
+        assert_eq!(tail_start(0, 16_000, 8.0), 0);
+        assert_eq!(tail_start(100, 16_000, -1.0), 100);
+    }
+
+    #[test]
+    fn snapshot_returns_the_resampled_tail_and_total() {
+        let buf = Arc::new(Mutex::new(vec![0.25f32; 48_000 * 3]));
+        let tap = Tap::new(buf.clone(), 48_000);
+        let (tail, total) = tap.snapshot(1.0);
+        assert_eq!(tail.len(), 16_000);
+        assert!((total - 3.0).abs() < 1e-6);
+        // Capture carries on after a snapshot.
+        buf.lock().unwrap().extend([0.0; 48_000]);
+        assert!((tap.snapshot(10.0).1 - 4.0).abs() < 1e-6);
     }
 
     #[test]

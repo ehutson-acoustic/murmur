@@ -64,6 +64,7 @@ struct Config: Codable, Equatable {
     var commandModel: String
     /// Optional: use the stored Anthropic API key instead of the Claude Code CLI.
     var useApiKey: Bool
+    var livePreview: Bool
 }
 
 struct Dictation: Codable, Identifiable, Hashable {
@@ -106,6 +107,7 @@ private struct EngineEvent: Decodable {
     var type: String
     var state: EngineState?
     var level: Float?
+    var text: String?
     var entry: Dictation?
     var id: UInt64?
     var message: String?
@@ -143,6 +145,8 @@ final class Engine {
 
     private(set) var state: EngineState = .loading
     private(set) var level: Float = 0
+    /// Live preview of the words heard so far while recording; display only.
+    private(set) var partial = ""
     private(set) var history: [Dictation] = []
     private(set) var models: [ModelInfo] = []
     private(set) var inputDevices: [String] = []
@@ -171,7 +175,7 @@ final class Engine {
             cleanupPrompt: "", cleanupInstructions: "", replacements: [], cleanupMinWords: 0, localTidy: true, autoPaste: true, restoreClipboard: true, sounds: true,
             showIndicator: true, historyLimit: 500, handsFree: false, profiles: [],
             commandHotkeyKeyCode: 49, commandHotkeyModifiers: 2560, commandModel: "sonnet",
-            useApiKey: false)
+            useApiKey: false, livePreview: true)
     }
 
     func start() {
@@ -208,11 +212,17 @@ final class Engine {
             if let s = event.state, s != state {
                 let old = state
                 state = s
-                if s != .recording { level = 0 }
+                if s != .recording {
+                    level = 0
+                    partial = ""
+                }
                 onStateChange?(old, s)
             }
         case "level":
             level = event.level ?? 0
+        case "partial":
+            // A late preview must not reappear once the recording has ended.
+            partial = state == .recording ? event.text ?? "" : ""
         case "dictation":
             if let entry = event.entry {
                 history.insert(entry, at: 0)

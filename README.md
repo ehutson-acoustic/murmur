@@ -55,11 +55,12 @@ On first launch, Settings opens with a setup checklist:
   - History lists commands with the spoken instruction and the result (which you can copy). Clean Up Again and Paste Original Transcript are not offered for them.
 - A pill near the bottom of the screen shows a live level meter while you speak, then "Transcribing" and "Cleaning up" ("Command" while you speak a command, then "Thinking…").
 - With cleanup on, Murmur starts `claude` when you start speaking, so it is ready for the transcript when whisper finishes; it is stopped if the recording is discarded.
+- **Live preview** (General tab, on by default): while you speak, the pill also shows the last words recognised so far, on one line. Every second or so, a quick whisper pass runs on the last 8 seconds of audio (skipped while you pause); words may change as more context arrives. It is only a preview: when you let go, the full recording is transcribed as before, and a preview pass still running is aborted so it does not delay the result. Preview text is never pasted, sent to Claude, saved in the history or written to the log.
 - The menu-bar icon is red while recording and orange while working.
 - The **menu** has: Paste Last Dictation, Paste Original Transcript (the raw whisper text of the last dictation, when cleanup changed it), Clean Up Last Dictation Again (re-runs Claude cleanup with the current settings, including the profile for the app it was dictated into, and copies the result instead of pasting), Recent Dictations (choose one to copy it), History…, quick toggles for cleanup, auto-paste, language and microphone, Settings…, and Quit.
 - The **History** window lets you search every dictation, compare it with the original transcript, copy or delete entries, and Clean Up Again (the updated text replaces the entry and is copied, not pasted).
 - **Settings** has six tabs:
-  - **General:** shortcut, fn key, hands-free, command shortcut and model, paste options, sounds, indicator, Open at Login.
+  - **General:** shortcut, fn key, hands-free, command shortcut and model, paste options, sounds, indicator, live preview, Open at Login.
   - **Speech:** model download and choice, language, microphone, vocabulary.
   - **Cleanup:** on/off, Claude model, timeout, a minimum length below which dictations are pasted without cleanup, your own style instructions, and an optional custom system prompt that replaces the built-in one. With the built-in prompt, a reply much longer than the transcript is discarded as Claude answering instead of cleaning up; a custom prompt skips that check. With a custom prompt the message to Claude is just the transcript in `<transcript>` tags, so your prompt alone says what to do with it.
   - **Local tidy-up** (on the Cleanup tab, on by default): when Claude is not used (cleanup off, a short dictation skipped, or Claude offline, not signed in or timed out), Murmur removes filler words itself instead of pasting the raw transcript. It runs on this Mac in microseconds and is deliberately conservative: it removes "um", "uh", "er", "erm", "uhm", "hmm", "mm" (and stretched spellings) with the commas and ellipses around them, collapses stuttered "I I", "the the", "to to" (a short list of function words; "had had", "that that", "very very" and numbers stay), and repairs spacing, doubled commas and capitalisation. It leaves "like", "you know", "so", "I mean" and self-corrections alone. English only (`en`, `en-US`, ...): with another language or `auto` the text is pasted as transcribed, because "um" and "er" are real words in German and Dutch. Replacement rules still apply. History keeps `raw` as whisper heard it; the entry counts as not cleaned by Claude, so Clean Up Again stays available (it never falls back to the local tidy-up). `murmur-cli transcribe` prints a `tidy:` line when Claude is skipped or fails, or with `--no-cleanup`. The log says which path ran.
@@ -90,6 +91,7 @@ target/release/murmur-cli command --instruction "make this friendlier" --selecti
                                                    # a voice command without the voice; --model to compare
 target/release/murmur-cli devices                  # microphones
 target/release/murmur-cli models                   # installed and downloadable models
+target/release/murmur-cli simulate /tmp/t.wav --runs 3 --show   # dev: replay in real time, time the final pass with and without live preview
 ```
 
 `transcribe --app Slack` applies that app's profile; add `--profiles file.toml` to use the `[[profiles]]` from another file instead of the config's.
@@ -108,11 +110,11 @@ target/release/murmur-cli models                   # installed and downloadable 
 | `app/Sources/Murmur/System.swift` | Permissions, login item, notifications, sounds |
 | `app/Sources/CMurmur/murmur.h` | C interface; must match `core/src/ffi.rs` |
 | `core/src/engine.rs` | Record → transcribe → clean up → paste → history, as events |
+| `core/src/preview.rs` | Live preview while recording (windowing, scheduling, abort) |
 | `core/src/{audio,stt,cleanup,tidy,paste,history,models,config,logging}.rs` | The pieces |
 | `scripts/build-app.sh`, `scripts/make-icon.swift` | Bundle, icon, signing |
 
 ## Not done yet
 
-- No streaming. Transcription starts when you let go.
-- No per-app styles.
+- No streaming of the final text: the live preview is display-only, and the dictation is transcribed when you let go.
 - No notarized build, so it only runs on Macs that build it themselves.

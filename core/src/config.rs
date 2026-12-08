@@ -71,6 +71,9 @@ pub struct Config {
     /// the Claude Code CLI, when an API key is stored in the Keychain (see `api`).
     /// Any failure falls back to the CLI. The key itself is never in this file.
     pub use_api_key: bool,
+    /// Show the words recognised so far in the indicator while recording. Display
+    /// only; the dictation is still transcribed in full after the key is released.
+    pub live_preview: bool,
 }
 
 /// Overrides for dictations into particular apps.
@@ -141,6 +144,7 @@ impl Default for Config {
             command_hotkey_modifiers: 2048 | 512,
             command_model: "sonnet".into(),
             use_api_key: false,
+            live_preview: true,
         }
     }
 }
@@ -301,6 +305,7 @@ mod tests {
             command_hotkey_modifiers: 0,
             command_model: "opus".into(),
             use_api_key: true,
+            live_preview: false,
         }
     }
 
