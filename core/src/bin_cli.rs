@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use murmur_core::config::{self, Config};
-use murmur_core::{audio, cleanup, models, replace, stt};
+use murmur_core::{audio, cleanup, models, replace, stt, tidy};
 
 #[derive(Parser)]
 #[command(version, about = "Murmur's engine from the command line")]
@@ -81,6 +81,13 @@ fn main() -> Result<()> {
             if prepared != raw {
                 println!("fixed: {prepared}");
             }
+            // What the app pastes when Claude is not used (see `tidy`).
+            let local = || {
+                if cfg.local_tidy {
+                    let tidied = tidy::tidy(&raw, &cfg.language);
+                    println!("tidy:  {}", replace::apply(&rules, &tidied));
+                }
+            };
             if !no_cleanup && cleanup::wanted(&prepared, &cfg) {
                 let t = Instant::now();
                 match cleanup::clean(&prepared, &cfg, warm) {
@@ -88,8 +95,13 @@ fn main() -> Result<()> {
                         eprintln!("claude: {:.2}s", t.elapsed().as_secs_f32());
                         println!("clean: {}", replace::apply(&rules, &c));
                     }
-                    Err(e) => eprintln!("cleanup failed: {e:#}"),
+                    Err(e) => {
+                        eprintln!("cleanup failed: {e:#}");
+                        local();
+                    }
                 }
+            } else {
+                local();
             }
         }
         Cmd::Devices => audio::input_devices().iter().for_each(|d| println!("{d}")),

@@ -29,6 +29,7 @@ struct Config: Codable, Equatable {
     var cleanupInstructions: String
     var replacements: [Replacement]
     var cleanupMinWords: Int
+    var localTidy: Bool
     var autoPaste: Bool
     var restoreClipboard: Bool
     var sounds: Bool
@@ -136,7 +137,7 @@ final class Engine {
         config = Config(
             model: "", hotkeyKeyCode: 49, hotkeyModifiers: 2048, inputDevice: "", language: "en",
             vocabulary: "", cleanup: true, claudeModel: "haiku", claudeTimeoutSecs: 15,
-            cleanupPrompt: "", cleanupInstructions: "", replacements: [], cleanupMinWords: 0, autoPaste: true, restoreClipboard: true, sounds: true,
+            cleanupPrompt: "", cleanupInstructions: "", replacements: [], cleanupMinWords: 0, localTidy: true, autoPaste: true, restoreClipboard: true, sounds: true,
             showIndicator: true, historyLimit: 500, handsFree: false)
     }
 

@@ -147,7 +147,7 @@ struct HistoryView: View {
                             Text("Cleaning up again…").font(.caption).foregroundStyle(.secondary)
                         }
                     } else if !entry.cleaned {
-                        Text("Not cleaned up (cleanup was off or failed). Use Clean Up Again to retry; the result is copied.")
+                        Text("Not cleaned up by Claude (cleanup was off, skipped or failed; filler words may have been removed locally). Use Clean Up Again to retry; the result is copied.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Text(meta(entry)).font(.caption).foregroundStyle(.tertiary)

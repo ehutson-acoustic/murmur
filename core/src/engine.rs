@@ -14,7 +14,7 @@ use crate::audio::{self, Recording, WHISPER_RATE};
 use crate::config::Config;
 use crate::history::{Entry, History};
 use crate::stt::Transcriber;
-use crate::{cleanup, log, models, paste, replace};
+use crate::{cleanup, log, models, paste, replace, tidy};
 
 /// Recordings shorter than this are treated as an accidental tap.
 const MIN_RECORDING_SECS: f32 = 0.3;
@@ -391,11 +391,11 @@ impl Engine {
                 }
                 Err(e) => {
                     log!("cleanup skipped: {e:#}");
-                    (prepared.clone(), false)
+                    (tidy::without_claude(&cfg, &raw, &prepared), false)
                 }
             }
         } else {
-            (prepared.clone(), false)
+            (tidy::without_claude(&cfg, &raw, &prepared), false)
         };
         let text = replace::apply(&cfg.replacements, &text).into_owned();
 

@@ -238,12 +238,14 @@ private struct CleanupSettings: View {
                             : "Skip dictations under \(engine.config.cleanupMinWords) words")
                 }
                 .disabled(!engine.config.cleanup)
+                Toggle("Tidy up locally when Claude isn’t used", isOn: $engine.config.localTidy)
             } footer: {
                 Text(
                     "Removes filler words and false starts, fixes punctuation and applies spoken formatting. "
                         + "Runs `claude -p` with your Claude Code login; transcripts are sent to Anthropic. "
                         + "If Claude is slow or fails, the raw transcript is pasted. "
-                        + "Skipping short dictations pastes them as transcribed, without waiting for Claude.")
+                        + "Skipping short dictations pastes them as transcribed, without waiting for Claude. "
+                        + "Local tidy-up, in English only, removes “um”, “uh” and stuttered words on this Mac when Claude isn’t used.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

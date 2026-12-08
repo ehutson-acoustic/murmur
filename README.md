@@ -55,6 +55,7 @@ On first launch, Settings opens with a setup checklist:
   - **General:** shortcut, fn key, hands-free, paste options, sounds, indicator, Open at Login.
   - **Speech:** model download and choice, language, microphone, vocabulary.
   - **Cleanup:** on/off, Claude model, timeout, a minimum length below which dictations are pasted without cleanup, your own style instructions, and an optional custom system prompt that replaces the built-in one. With the built-in prompt, a reply much longer than the transcript is discarded as Claude answering instead of cleaning up; a custom prompt skips that check.
+  - **Local tidy-up** (on the Cleanup tab, on by default): when Claude is not used (cleanup off, a short dictation skipped, or Claude offline, not signed in or timed out), Murmur removes filler words itself instead of pasting the raw transcript. It runs on this Mac in microseconds and is deliberately conservative: it removes "um", "uh", "er", "erm", "uhm", "hmm", "mm" (and stretched spellings) with the commas and ellipses around them, collapses stuttered "I I", "the the", "to to" (a short list of function words; "had had", "that that", "very very" and numbers stay), and repairs spacing, doubled commas and capitalisation. It leaves "like", "you know", "so", "I mean" and self-corrections alone. English only (`en`, `en-US`, ...): with another language or `auto` the text is pasted as transcribed, because "um" and "er" are real words in German and Dutch. Replacement rules still apply. History keeps `raw` as whisper heard it; the entry counts as not cleaned by Claude, so Clean Up Again stays available (it never falls back to the local tidy-up). `murmur-cli transcribe` prints a `tidy:` line when Claude is skipped or fails, or with `--no-cleanup`. The log says which path ran.
   - **Replacements:** exact rules ("when I say" → "write") for spellings and snippets. Matching is case-insensitive, whole-word, longest first; the text is inserted literally (multi-line is fine). Rules run on the transcript before cleanup and again on the result, so they hold even if Claude rephrases; a match that already reads as the replacement is left alone. Punctuation next to a match is kept, except that one trailing `. , ; : ! ?` is dropped after a multi-line snippet (or one ending in `. ! ?`). History keeps what whisper heard in `raw`. Stored as `[[replacements]]` tables with `from` and `to` in `config.toml`.
   - **History:** how many dictations to keep, the data folder, the log.
 
@@ -94,7 +95,7 @@ target/release/murmur-cli models                   # installed and downloadable 
 | `app/Sources/Murmur/System.swift` | Permissions, login item, notifications, sounds |
 | `app/Sources/CMurmur/murmur.h` | C interface; must match `core/src/ffi.rs` |
 | `core/src/engine.rs` | Record → transcribe → clean up → paste → history, as events |
-| `core/src/{audio,stt,cleanup,paste,history,models,config,logging}.rs` | The pieces |
+| `core/src/{audio,stt,cleanup,tidy,paste,history,models,config,logging}.rs` | The pieces |
 | `scripts/build-app.sh`, `scripts/make-icon.swift` | Bundle, icon, signing |
 
 ## Not done yet

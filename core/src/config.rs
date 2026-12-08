@@ -38,6 +38,9 @@ pub struct Config {
     pub replacements: Vec<Replacement>,
     /// Paste transcripts with fewer words than this as they are (0 = always clean up).
     pub cleanup_min_words: usize,
+    /// When Claude is not used (off, skipped, failed), still remove filler words
+    /// locally (see `tidy`) instead of pasting the raw transcript.
+    pub local_tidy: bool,
     /// Paste into the focused app; when off, the text is only copied.
     pub auto_paste: bool,
     /// Put the previous clipboard contents back after pasting.
@@ -69,6 +72,7 @@ impl Default for Config {
             cleanup_instructions: String::new(),
             replacements: Vec::new(),
             cleanup_min_words: 0,
+            local_tidy: true,
             auto_paste: true,
             restore_clipboard: true,
             sounds: true,
@@ -150,6 +154,7 @@ mod tests {
             cleanup_prompt: "Be brief.".into(),
             cleanup_instructions: "No emoji.".into(),
             cleanup_min_words: 4,
+            local_tidy: false,
             replacements: vec![
                 Replacement {
                     from: "jira".into(),
