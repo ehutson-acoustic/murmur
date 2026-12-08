@@ -18,6 +18,7 @@ char *murmur_set_config(const char *config_json);   // NULL on success
 char *murmur_default_cleanup_prompt(void);
 
 char *murmur_history(uint32_t limit);                // JSON array, newest first
+void murmur_reclean(uint64_t id);                    // result arrives as a "recleaned" event
 void murmur_delete_history(uint64_t id);
 void murmur_clear_history(void);
 

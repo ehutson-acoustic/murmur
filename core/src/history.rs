@@ -76,6 +76,21 @@ impl History {
         Ok(())
     }
 
+    pub fn get(&self, id: u64) -> Option<Entry> {
+        self.entries.iter().find(|e| e.id == id).cloned()
+    }
+
+    /// Replaces the entry with the same id. Returns false (and writes nothing) if
+    /// it is gone, e.g. deleted while a re-clean was running.
+    pub fn update(&mut self, entry: Entry) -> Result<bool> {
+        let Some(slot) = self.entries.iter_mut().find(|e| e.id == entry.id) else {
+            return Ok(false);
+        };
+        *slot = entry;
+        self.rewrite()?;
+        Ok(true)
+    }
+
     pub fn delete(&mut self, id: u64) -> Result<()> {
         self.entries.retain(|e| e.id != id);
         self.rewrite()
@@ -176,6 +191,35 @@ mod tests {
         h.clear().unwrap();
         assert!(ids(&h).is_empty());
         assert!(ids(&History::load_from(path)).is_empty());
+    }
+
+    #[test]
+    fn update_replaces_in_place_and_persists() {
+        let path = temp_path("update");
+        let mut h = History::load_from(path.clone());
+        for id in 1..=3 {
+            h.add(entry(id), 10).unwrap();
+        }
+        let mut changed = h.get(2).unwrap();
+        changed.text = "new text".into();
+        assert!(h.update(changed).unwrap());
+        assert_eq!(ids(&h), [3, 2, 1]);
+        for hist in [h, History::load_from(path.clone())] {
+            assert_eq!(hist.get(2).unwrap().text, "new text");
+            assert_eq!(hist.get(2).unwrap().raw, "raw 2");
+            assert_eq!(hist.get(1).unwrap().text, "text 1");
+        }
+        assert!(!path.with_extension("jsonl.tmp").exists());
+    }
+
+    #[test]
+    fn update_of_a_missing_entry_changes_nothing() {
+        let path = temp_path("update-missing");
+        let mut h = History::load_from(path.clone());
+        h.add(entry(1), 10).unwrap();
+        assert!(!h.update(entry(9)).unwrap());
+        assert_eq!(ids(&h), [1]);
+        assert_eq!(ids(&History::load_from(path)), [1]);
     }
 
     #[test]

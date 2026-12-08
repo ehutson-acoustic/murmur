@@ -48,8 +48,8 @@ On first launch, Settings opens with a setup checklist:
 - **Hands-free** (General tab, off by default): tap the shortcut (under 0.3 s) to start, tap again to stop and paste. Holding it still works as hold-to-talk. The pill says "tap <shortcut> to finish" while latched. Recordings stop on their own after 10 minutes.
 - A pill near the bottom of the screen shows a live level meter while you speak, then "Transcribing" and "Cleaning up".
 - The menu-bar icon is red while recording and orange while working.
-- The **menu** has: Paste Last Dictation, Recent Dictations (choose one to copy it), History…, quick toggles for cleanup, auto-paste, language and microphone, Settings…, and Quit.
-- The **History** window lets you search every dictation, compare it with the original transcript, and copy or delete entries.
+- The **menu** has: Paste Last Dictation, Paste Original Transcript (the raw whisper text of the last dictation, when cleanup changed it), Clean Up Last Dictation Again (re-runs Claude cleanup with the current settings and copies the result instead of pasting), Recent Dictations (choose one to copy it), History…, quick toggles for cleanup, auto-paste, language and microphone, Settings…, and Quit.
+- The **History** window lets you search every dictation, compare it with the original transcript, copy or delete entries, and Clean Up Again (the updated text replaces the entry and is copied, not pasted).
 - **Settings** has four tabs:
   - **General:** shortcut, fn key, hands-free, paste options, sounds, indicator, Open at Login.
   - **Speech:** model download and choice, language, microphone, vocabulary.

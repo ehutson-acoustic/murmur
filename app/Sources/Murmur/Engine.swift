@@ -62,6 +62,7 @@ private struct EngineEvent: Decodable {
     var state: EngineState?
     var level: Float?
     var entry: Dictation?
+    var id: UInt64?
     var message: String?
     var name: String?
     var received: UInt64?
@@ -101,6 +102,8 @@ final class Engine {
     private(set) var models: [ModelInfo] = []
     private(set) var inputDevices: [String] = []
     private(set) var downloads: [String: DownloadProgress] = [:]
+    /// Entries whose cleanup is being re-run (not an engine state; a dictation can run meanwhile).
+    private(set) var recleaning: Set<Dictation.ID> = []
     private(set) var lastNotice: String?
     private(set) var startError: String?
 
@@ -168,6 +171,13 @@ final class Engine {
                 history.insert(entry, at: 0)
                 if history.count > max(config.historyLimit, 0) {
                     history.removeLast(history.count - max(config.historyLimit, 0))
+                }
+            }
+        case "recleaned":
+            if let id = event.id {
+                recleaning.remove(id)
+                if let entry = event.entry, let i = history.firstIndex(where: { $0.id == id }) {
+                    history[i] = entry
                 }
             }
         case "notice":
@@ -255,6 +265,14 @@ final class Engine {
     func delete(_ ids: Set<Dictation.ID>) {
         for id in ids { murmur_delete_history(id) }
         history.removeAll { ids.contains($0.id) }
+    }
+
+    /// Re-runs Claude cleanup on an entry's original transcript with the current
+    /// settings. The result is copied, not pasted; failures arrive as a notice.
+    func reclean(_ id: Dictation.ID) {
+        guard !recleaning.contains(id) else { return }
+        recleaning.insert(id)
+        murmur_reclean(id)
     }
 
     func clearHistory() {

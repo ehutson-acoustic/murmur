@@ -47,6 +47,12 @@ pub enum Event {
     Dictation {
         entry: Entry,
     },
+    /// A re-clean of an existing entry finished: `entry` is the updated entry, or
+    /// None if it failed or the entry is gone (a notice explains). Not a new dictation.
+    Recleaned {
+        id: u64,
+        entry: Option<Entry>,
+    },
     /// Something the user should see. `detail` is for the log and tooltips.
     Notice {
         message: String,
@@ -422,6 +428,60 @@ impl Engine {
 
     pub fn history(&self, limit: usize) -> Vec<Entry> {
         self.history.lock().unwrap().recent(limit)
+    }
+
+    /// Runs Claude cleanup again on an entry's raw transcript with the current
+    /// settings, on its own thread. Copies the result to the clipboard (no paste),
+    /// updates the entry and reports through `Recleaned`. Leaves `State` alone.
+    pub fn reclean(self: &Arc<Self>, id: u64) {
+        let Some(entry) = self.history.lock().unwrap().get(id) else {
+            self.notice("That dictation no longer exists.");
+            self.emit(Event::Recleaned { id, entry: None });
+            return;
+        };
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let cfg = me.config();
+            let t = Instant::now();
+            let updated = match cleanup::clean(&entry.raw, &cfg) {
+                Ok(text) => {
+                    log!("re-clean: claude {:.2}s", t.elapsed().as_secs_f32());
+                    me.store_recleaned(id, text)
+                }
+                Err(e) => {
+                    me.notice(format!("Clean up again failed: {e:#}"));
+                    None
+                }
+            };
+            me.emit(Event::Recleaned { id, entry: updated });
+        });
+    }
+
+    /// Writes new text into the entry as it is now (a dictation may have touched
+    /// the history meanwhile) and copies it. None if the entry is gone or unsaved.
+    fn store_recleaned(&self, id: u64, text: String) -> Option<Entry> {
+        let mut history = self.history.lock().unwrap();
+        let Some(mut entry) = history.get(id) else {
+            drop(history);
+            self.notice("That dictation was deleted before cleanup finished.");
+            return None;
+        };
+        entry.text = text;
+        entry.cleaned = true;
+        match history.update(entry.clone()) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(e) => {
+                drop(history);
+                self.notice(format!("Could not save the cleaned text: {e:#}"));
+                return None;
+            }
+        }
+        drop(history);
+        if let Err(e) = paste::copy(&entry.text) {
+            self.notice(format!("Cleaned up, but could not copy it: {e:#}"));
+        }
+        Some(entry)
     }
 
     pub fn delete_history(&self, id: u64) -> Result<()> {

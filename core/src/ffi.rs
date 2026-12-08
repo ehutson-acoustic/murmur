@@ -129,6 +129,16 @@ pub extern "C" fn murmur_history(limit: u32) -> *mut c_char {
     }
 }
 
+/// Re-runs cleanup on a history entry's original transcript with the current
+/// settings. Returns at once; the result arrives as a `recleaned` event and is
+/// copied to the clipboard, not pasted.
+#[unsafe(no_mangle)]
+pub extern "C" fn murmur_reclean(id: u64) {
+    if let Some(e) = engine() {
+        e.reclean(id);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn murmur_delete_history(id: u64) {
     if let Some(e) = engine()

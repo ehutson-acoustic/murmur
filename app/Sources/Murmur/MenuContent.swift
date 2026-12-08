@@ -66,6 +66,17 @@ struct MenuContent: View {
         }
         .disabled(engine.history.isEmpty)
 
+        Button("Paste Original Transcript") {
+            guard let raw = engine.history.first?.raw else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Engine.shared.paste(raw) }
+        }
+        .disabled(engine.history.first.map { $0.raw == $0.text } ?? true)
+
+        Button(engine.recleaning.isEmpty ? "Clean Up Last Dictation Again" : "Cleaning Up Again…") {
+            if let id = engine.history.first?.id { engine.reclean(id) }
+        }
+        .disabled(engine.history.isEmpty || !engine.recleaning.isEmpty)
+
         Menu("Recent Dictations") {
             if engine.history.isEmpty {
                 Text("None yet")

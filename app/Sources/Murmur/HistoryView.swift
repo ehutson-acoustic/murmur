@@ -44,6 +44,15 @@ struct HistoryView: View {
                 .help("Copy the selected dictation")
             }
             ToolbarItem {
+                Button {
+                    if let s = selected { engine.reclean(s.id) }
+                } label: {
+                    Label("Clean Up Again", systemImage: "sparkles")
+                }
+                .disabled(selected == nil || selected.map { engine.recleaning.contains($0.id) } == true)
+                .help("Run Claude cleanup again on the original transcript and copy the result")
+            }
+            ToolbarItem {
                 Button(role: .destructive) {
                     confirmClear = true
                 } label: {
@@ -83,7 +92,10 @@ struct HistoryView: View {
             TableColumn("Text", value: \.text) { entry in
                 HStack(spacing: 6) {
                     Text(entry.text.replacingOccurrences(of: "\n", with: " ")).lineLimit(1)
-                    if entry.cleaned {
+                    if engine.recleaning.contains(entry.id) {
+                        ProgressView().controlSize(.small)
+                            .help("Cleaning up again…")
+                    } else if entry.cleaned {
                         Image(systemName: "sparkles").foregroundStyle(.secondary)
                             .help("Cleaned up by Claude")
                     }
@@ -94,6 +106,10 @@ struct HistoryView: View {
             if let id = ids.first, let entry = engine.history.first(where: { $0.id == id }) {
                 Button("Copy") { engine.copy(entry.text) }
                 Button("Copy Original Transcript") { engine.copy(entry.raw) }
+                if ids.count == 1 {
+                    Button("Clean Up Again") { engine.reclean(entry.id) }
+                        .disabled(engine.recleaning.contains(entry.id))
+                }
                 Divider()
             }
             Button("Delete", role: .destructive) { engine.delete(ids) }
@@ -124,6 +140,15 @@ struct HistoryView: View {
                             Text("Original transcript").font(.caption).foregroundStyle(.secondary)
                             Text(entry.raw).foregroundStyle(.secondary).textSelection(.enabled)
                         }
+                    }
+                    if engine.recleaning.contains(entry.id) {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Cleaning up again…").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else if !entry.cleaned {
+                        Text("Not cleaned up (cleanup was off or failed). Use Clean Up Again to retry; the result is copied.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Text(meta(entry)).font(.caption).foregroundStyle(.tertiary)
                 }
