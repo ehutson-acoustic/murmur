@@ -91,9 +91,15 @@ impl Recording {
         })
     }
 
-    /// Stops recording and returns 16 kHz mono samples.
-    pub fn finish(self) -> Vec<f32> {
+    /// Tells the microphone thread to stop. Returns at once; `finish` collects the samples.
+    pub fn stop(&self) {
         let _ = self.stop.send(());
+    }
+
+    /// Stops recording and returns 16 kHz mono samples. Blocks while the
+    /// microphone thread resamples, so keep it off the UI thread.
+    pub fn finish(self) -> Vec<f32> {
+        self.stop();
         self.done.recv().unwrap_or_default()
     }
 }
@@ -223,4 +229,56 @@ pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
         .map(|f| f.iter().sum::<f32>() / ch as f32)
         .collect();
     Ok(resample(&mono, spec.sample_rate, WHISPER_RATE))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ramp(n: usize) -> Vec<f32> {
+        (0..n).map(|i| i as f32 / n as f32).collect()
+    }
+
+    #[test]
+    fn resample_same_rate_is_identity() {
+        let x = ramp(100);
+        assert_eq!(resample(&x, 16_000, 16_000), x);
+    }
+
+    #[test]
+    fn resample_empty_is_empty() {
+        assert!(resample(&[], 48_000, 16_000).is_empty());
+        assert!(resample(&[], 8_000, 16_000).is_empty());
+    }
+
+    #[test]
+    fn resample_downsample_length() {
+        assert_eq!(resample(&ramp(48_000), 48_000, 16_000).len(), 16_000);
+        // 44.1 kHz is not an integer multiple: length is floor(n * to / from).
+        assert_eq!(resample(&ramp(44_100), 44_100, 16_000).len(), 16_000);
+    }
+
+    #[test]
+    fn resample_upsample_length() {
+        assert_eq!(resample(&ramp(8_000), 8_000, 16_000).len(), 16_000);
+    }
+
+    #[test]
+    fn resample_keeps_a_constant_signal_constant() {
+        let x = vec![0.5; 4_800];
+        for (from, to) in [(48_000, 16_000), (8_000, 16_000)] {
+            let y = resample(&x, from, to);
+            // The box filter ramps in over the first samples; check the rest.
+            assert!(y[4..y.len() - 1].iter().all(|v| (v - 0.5).abs() < 1e-5));
+        }
+    }
+
+    #[test]
+    fn rms_values() {
+        assert_eq!(rms(&[]), 0.0);
+        assert_eq!(rms(&[0.0; 10]), 0.0);
+        assert!((rms(&[0.5; 10]) - 0.5).abs() < 1e-6);
+        assert!((rms(&[0.5, -0.5, 0.5, -0.5]) - 0.5).abs() < 1e-6);
+        assert!((rms(&[1.0, 0.0]) - 0.5f32.sqrt()).abs() < 1e-6);
+    }
 }

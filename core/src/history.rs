@@ -27,23 +27,29 @@ pub struct Entry {
 }
 
 pub struct History {
+    path: PathBuf,
     entries: Vec<Entry>,
 }
 
-fn path() -> PathBuf {
+fn default_path() -> PathBuf {
     data_dir().join("history.jsonl")
 }
 
 impl History {
     pub fn load() -> Self {
-        let entries = std::fs::read_to_string(path())
+        Self::load_from(default_path())
+    }
+
+    /// Loads the history stored at `path` (tests use a temp folder).
+    fn load_from(path: PathBuf) -> Self {
+        let entries = std::fs::read_to_string(&path)
             .map(|text| {
                 text.lines()
                     .filter_map(|l| serde_json::from_str(l).ok())
                     .collect()
             })
             .unwrap_or_default();
-        Self { entries }
+        Self { path, entries }
     }
 
     /// Newest first.
@@ -61,8 +67,11 @@ impl History {
             self.entries.drain(..excess);
             return self.rewrite();
         }
-        std::fs::create_dir_all(data_dir())?;
-        let mut f = OpenOptions::new().create(true).append(true).open(path())?;
+        self.create_parent()?;
+        let mut f = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
         writeln!(f, "{}", serde_json::to_string(&entry)?)?;
         Ok(())
     }
@@ -77,16 +86,115 @@ impl History {
         self.rewrite()
     }
 
+    fn create_parent(&self) -> Result<()> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        Ok(())
+    }
+
     fn rewrite(&self) -> Result<()> {
-        std::fs::create_dir_all(data_dir())?;
+        self.create_parent()?;
         let mut out = String::new();
         for e in &self.entries {
             out.push_str(&serde_json::to_string(e)?);
             out.push('\n');
         }
-        let tmp = path().with_extension("jsonl.tmp");
+        let tmp = self.path.with_extension("jsonl.tmp");
         std::fs::write(&tmp, out)?;
-        std::fs::rename(tmp, path())?;
+        std::fs::rename(tmp, &self.path)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("murmur-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("history.jsonl")
+    }
+
+    fn entry(id: u64) -> Entry {
+        Entry {
+            id,
+            app: "Notes".into(),
+            raw: format!("raw {id}"),
+            text: format!("text {id}"),
+            cleaned: true,
+            pasted: true,
+            audio_secs: 1.5,
+            processing_secs: 0.5,
+        }
+    }
+
+    fn ids(h: &History) -> Vec<u64> {
+        h.recent(100).iter().map(|e| e.id).collect()
+    }
+
+    #[test]
+    fn add_returns_newest_first() {
+        let mut h = History::load_from(temp_path("add"));
+        h.add(entry(1), 10).unwrap();
+        h.add(entry(2), 10).unwrap();
+        assert_eq!(ids(&h), [2, 1]);
+        assert_eq!(h.recent(1).len(), 1);
+    }
+
+    #[test]
+    fn add_trims_to_the_limit() {
+        let path = temp_path("trim");
+        let mut h = History::load_from(path.clone());
+        for id in 1..=5 {
+            h.add(entry(id), 3).unwrap();
+        }
+        assert_eq!(ids(&h), [5, 4, 3]);
+        assert_eq!(ids(&History::load_from(path)), [5, 4, 3]);
+    }
+
+    #[test]
+    fn keep_zero_stores_nothing() {
+        let path = temp_path("zero");
+        let mut h = History::load_from(path.clone());
+        h.add(entry(1), 0).unwrap();
+        assert!(ids(&h).is_empty());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn delete_and_clear() {
+        let path = temp_path("delete");
+        let mut h = History::load_from(path.clone());
+        for id in 1..=3 {
+            h.add(entry(id), 10).unwrap();
+        }
+        h.delete(2).unwrap();
+        assert_eq!(ids(&h), [3, 1]);
+        assert_eq!(ids(&History::load_from(path.clone())), [3, 1]);
+        h.clear().unwrap();
+        assert!(ids(&h).is_empty());
+        assert!(ids(&History::load_from(path)).is_empty());
+    }
+
+    #[test]
+    fn reload_round_trips_and_skips_bad_lines() {
+        let path = temp_path("reload");
+        let mut h = History::load_from(path.clone());
+        h.add(entry(1), 10).unwrap();
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        writeln!(f, "not json").unwrap();
+        drop(f);
+        h.add(entry(2), 10).unwrap();
+        let loaded = History::load_from(path);
+        assert_eq!(ids(&loaded), [2, 1]);
+        let e = &loaded.recent(1)[0];
+        assert_eq!((e.app.as_str(), e.text.as_str()), ("Notes", "text 2"));
+    }
+
+    #[test]
+    fn missing_file_is_empty() {
+        assert!(ids(&History::load_from(temp_path("missing"))).is_empty());
     }
 }

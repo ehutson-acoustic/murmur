@@ -3,9 +3,9 @@
 //! happens through one event callback.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use serde::Serialize;
@@ -20,6 +20,9 @@ use crate::{cleanup, log, models, paste};
 const MIN_RECORDING_SECS: f32 = 0.3;
 /// Below this RMS level the recording is treated as silence.
 const SILENCE_RMS: f32 = 0.002;
+/// A recording is ended automatically after this long, as if the key had been
+/// released, so a missed key-up cannot leave the microphone open forever.
+const MAX_RECORDING: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -59,12 +62,21 @@ pub enum Event {
 
 type Sink = Box<dyn Fn(&Event) + Send + Sync>;
 
+/// A stopped recording waiting its turn to be transcribed and pasted.
+struct Job {
+    rec: Recording,
+    held: f32,
+    app: String,
+}
+
 pub struct Engine {
     cfg: Mutex<Config>,
     model: Mutex<Option<(PathBuf, Arc<Transcriber>)>>,
     recording: Mutex<Option<(Recording, Instant, String)>>,
     history: Mutex<History>,
+    /// Dictations queued or being processed. They run one at a time, in order.
     busy: AtomicUsize,
+    jobs: mpsc::Sender<Job>,
     loading: AtomicUsize,
     sink: Sink,
 }
@@ -81,19 +93,40 @@ pub fn start(sink: Sink) -> Result<&'static Arc<Engine>> {
         return Ok(e);
     }
     let cfg = Config::load()?;
+    let (jobs, queue) = mpsc::channel::<Job>();
     let engine = Arc::new(Engine {
         cfg: Mutex::new(cfg),
         model: Mutex::new(None),
         recording: Mutex::new(None),
         history: Mutex::new(History::load()),
         busy: AtomicUsize::new(0),
+        jobs,
         loading: AtomicUsize::new(0),
         sink,
     });
+    // Weak, so a losing duplicate engine drops its sender and the worker exits.
+    let weak = Arc::downgrade(&engine);
+    std::thread::Builder::new()
+        .name("murmur-dictations".into())
+        .spawn(move || worker(weak, queue))?;
     let engine = ENGINE.get_or_init(|| engine);
     log!("murmur-core {} started", env!("CARGO_PKG_VERSION"));
     engine.clone().load_model();
     Ok(engine)
+}
+
+/// Runs queued dictations one at a time so they paste in the order they were spoken.
+fn worker(engine: Weak<Engine>, queue: mpsc::Receiver<Job>) {
+    for job in queue {
+        let Some(me) = engine.upgrade() else { return };
+        // A panic in one dictation must not kill the queue or leave the app busy.
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| me.run_job(job)));
+        if run.is_err() {
+            me.notice("Something went wrong while processing a dictation.");
+        }
+        me.busy.fetch_sub(1, Ordering::SeqCst);
+        me.settle();
+    }
 }
 
 fn now_ms() -> u64 {
@@ -214,13 +247,24 @@ impl Engine {
         }
         let device = self.cfg.lock().unwrap().input_device.clone();
         let me = Arc::downgrade(self);
+        let started = Instant::now();
+        let capped = AtomicBool::new(false);
         match Recording::start(&device, move |level| {
-            if let Some(e) = me.upgrade() {
-                e.emit(Event::Level { level });
+            let Some(e) = me.upgrade() else { return };
+            e.emit(Event::Level { level });
+            // Runs on the mic thread, which `end_recording` would end up waiting
+            // for, so hand the stop to another thread (once).
+            if started.elapsed() >= MAX_RECORDING && !capped.swap(true, Ordering::SeqCst) {
+                std::thread::spawn(move || {
+                    e.notice(
+                        "Reached the 10-minute recording limit; transcribing what was captured.",
+                    );
+                    e.end_recording_at(Some(started));
+                });
             }
         }) {
             Ok(r) => {
-                *rec = Some((r, Instant::now(), app.to_string()));
+                *rec = Some((r, started, app.to_string()));
                 drop(rec);
                 self.emit(Event::State {
                     state: State::Recording,
@@ -233,34 +277,58 @@ impl Engine {
         }
     }
 
-    /// Hotkey up: transcribe, clean up and paste on a worker thread.
+    /// Hotkey up: transcribe, clean up and paste on the worker thread. Only stops
+    /// the microphone here; the slow work happens off the caller's thread.
     pub fn end_recording(self: &Arc<Self>) {
-        let Some((rec, started, app)) = self.recording.lock().unwrap().take() else {
-            return;
+        self.end_recording_at(None);
+    }
+
+    /// Ends the current recording; with `only`, only if it is the one started at that time.
+    fn end_recording_at(self: &Arc<Self>, only: Option<Instant>) {
+        let (rec, started, app) = {
+            let mut slot = self.recording.lock().unwrap();
+            if only.is_some_and(|t| slot.as_ref().is_none_or(|(_, s, _)| *s != t)) {
+                return;
+            }
+            let Some(taken) = slot.take() else { return };
+            taken
         };
-        let held = started.elapsed().as_secs_f32();
-        let samples = rec.finish();
-        let secs = samples.len() as f32 / WHISPER_RATE as f32;
-        if held < MIN_RECORDING_SECS || audio::rms(&samples) < SILENCE_RMS {
-            log!("skipped a {secs:.1}s recording: too short or silent");
+        rec.stop();
+        self.busy.fetch_add(1, Ordering::SeqCst);
+        // Leave the Recording state now; the worker may still be on an earlier dictation.
+        self.emit(Event::State {
+            state: State::Transcribing,
+        });
+        let job = Job {
+            rec,
+            held: started.elapsed().as_secs_f32(),
+            app,
+        };
+        if self.jobs.send(job).is_err() {
+            self.busy.fetch_sub(1, Ordering::SeqCst);
             self.settle();
+        }
+    }
+
+    /// Collects the samples of a stopped recording, skips taps and silence, and
+    /// otherwise processes the dictation. Runs on the worker thread.
+    fn run_job(&self, job: Job) {
+        let samples = job.rec.finish();
+        let secs = samples.len() as f32 / WHISPER_RATE as f32;
+        if job.held < MIN_RECORDING_SECS || audio::rms(&samples) < SILENCE_RMS {
+            log!("skipped a {secs:.1}s recording: too short or silent");
             return;
         }
-        self.busy.fetch_add(1, Ordering::SeqCst);
-        let me = self.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = me.process(&samples, app) {
-                me.notice(format!("{e:#}"));
-            }
-            me.busy.fetch_sub(1, Ordering::SeqCst);
-            me.settle();
-        });
+        if let Err(e) = self.process(&samples, job.app) {
+            self.notice(format!("{e:#}"));
+        }
     }
 
     /// Hotkey pressed again or Escape: drop the recording.
     pub fn cancel_recording(&self) {
         if let Some((rec, _, _)) = self.recording.lock().unwrap().take() {
-            drop(rec.finish());
+            // Dropping the handle also ends the mic thread; no need to wait for the samples.
+            rec.stop();
         }
         self.settle();
     }

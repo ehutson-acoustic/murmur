@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # Apple silicon: whisper-rs is built with the `metal` feature.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cmake
+        run: command -v cmake || brew install cmake
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: make check
+        run: make check

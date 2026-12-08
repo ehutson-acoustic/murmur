@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -85,22 +85,108 @@ impl Config {
     /// Loads the config file, writing one with the defaults on first run.
     /// Unknown keys (from older versions) are ignored; missing ones get defaults.
     pub fn load() -> Result<Self> {
-        let path = config_path();
+        Self::load_from(&config_path())
+    }
+
+    fn load_from(path: &Path) -> Result<Self> {
         if !path.exists() {
             let cfg = Config::default();
-            cfg.save()?;
+            cfg.save_to(path)?;
             return Ok(cfg);
         }
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
     }
 
     pub fn save(&self) -> Result<()> {
-        std::fs::create_dir_all(data_dir())?;
-        let tmp = config_path().with_extension("toml.tmp");
+        self.save_to(&config_path())
+    }
+
+    fn save_to(&self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, toml::to_string_pretty(self)?)?;
-        std::fs::rename(&tmp, config_path())?;
+        std::fs::rename(&tmp, path)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("murmur-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("config.toml")
+    }
+
+    fn custom() -> Config {
+        Config {
+            model: PathBuf::from("/tmp/model.bin"),
+            hotkey_key_code: 40,
+            hotkey_modifiers: 256,
+            input_device: "USB Mic".into(),
+            language: "de".into(),
+            vocabulary: "Murmur, whisper".into(),
+            cleanup: false,
+            claude_model: "sonnet".into(),
+            claude_timeout_secs: 30,
+            cleanup_prompt: "Be brief.".into(),
+            cleanup_instructions: "No emoji.".into(),
+            auto_paste: false,
+            restore_clipboard: false,
+            sounds: false,
+            show_indicator: false,
+            history_limit: 7,
+        }
+    }
+
+    #[test]
+    fn toml_save_and_load_round_trip() {
+        let path = temp_path("toml");
+        let cfg = custom();
+        cfg.save_to(&path).unwrap();
+        assert_eq!(Config::load_from(&path).unwrap(), cfg);
+    }
+
+    #[test]
+    fn first_load_writes_defaults() {
+        let path = temp_path("first");
+        assert_eq!(Config::load_from(&path).unwrap(), Config::default());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn json_round_trip() {
+        let cfg = custom();
+        let json = serde_json::to_string(&cfg).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), cfg);
+    }
+
+    #[test]
+    fn missing_keys_take_defaults() {
+        let cfg: Config = toml::from_str("language = \"fr\"").unwrap();
+        assert_eq!(
+            cfg,
+            Config {
+                language: "fr".into(),
+                ..Config::default()
+            }
+        );
+        let cfg: Config = serde_json::from_str("{\"history_limit\": 3}").unwrap();
+        assert_eq!(cfg.history_limit, 3);
+        assert_eq!(cfg.language, "en");
+    }
+
+    #[test]
+    fn unknown_keys_are_ignored() {
+        let cfg: Config = toml::from_str("old_setting = true\nsounds = false").unwrap();
+        assert!(!cfg.sounds);
+        let cfg: Config = serde_json::from_str("{\"future\": [1, 2], \"cleanup\": false}").unwrap();
+        assert!(!cfg.cleanup);
     }
 }
