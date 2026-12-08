@@ -7,12 +7,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 
 use crate::audio::{self, Recording, WHISPER_RATE};
 use crate::config::Config;
 use crate::history::{Entry, History};
+use crate::paste::Selection;
 use crate::stt::Transcriber;
 use crate::{cleanup, log, models, paste, replace, tidy};
 
@@ -32,6 +33,8 @@ pub enum State {
     Recording,
     Transcribing,
     Cleaning,
+    /// Claude is working on a voice command.
+    Thinking,
     NoModel,
 }
 
@@ -73,12 +76,17 @@ struct Job {
     rec: Recording,
     held: f32,
     app: String,
+    /// A voice command rather than a dictation.
+    command: bool,
 }
 
 pub struct Engine {
     cfg: Mutex<Config>,
     model: Mutex<Option<(PathBuf, Arc<Transcriber>)>>,
     recording: Mutex<Option<(Recording, Instant, String)>>,
+    /// The recording in progress is a voice command. Changed only together with
+    /// `recording`, under its lock.
+    command_recording: AtomicBool,
     history: Mutex<History>,
     /// Dictations queued or being processed. They run one at a time, in order.
     busy: AtomicUsize,
@@ -104,6 +112,7 @@ pub fn start(sink: Sink) -> Result<&'static Arc<Engine>> {
         cfg: Mutex::new(cfg),
         model: Mutex::new(None),
         recording: Mutex::new(None),
+        command_recording: AtomicBool::new(false),
         history: Mutex::new(History::load()),
         busy: AtomicUsize::new(0),
         jobs,
@@ -246,6 +255,15 @@ impl Engine {
     /// Hotkey down. `app` is the name of the app that has focus; its profile
     /// applies to this dictation.
     pub fn begin_recording(self: &Arc<Self>, app: &str) {
+        self.start_recording(app, false);
+    }
+
+    /// Command hotkey down: records a spoken instruction for the selected text.
+    pub fn begin_command(self: &Arc<Self>, app: &str) {
+        self.start_recording(app, true);
+    }
+
+    fn start_recording(self: &Arc<Self>, app: &str, command: bool) {
         let mut rec = self.recording.lock().unwrap();
         if rec.is_some() {
             return;
@@ -287,8 +305,13 @@ impl Engine {
         }) {
             Ok(r) => {
                 *rec = Some((r, started, app.to_string()));
+                self.command_recording.store(command, Ordering::SeqCst);
                 drop(rec);
-                cleanup::prewarm(&cfg);
+                if command {
+                    cleanup::prewarm_command(&cfg);
+                } else {
+                    cleanup::prewarm(&cfg);
+                }
                 self.emit(Event::State {
                     state: State::Recording,
                 });
@@ -308,13 +331,13 @@ impl Engine {
 
     /// Ends the current recording; with `only`, only if it is the one started at that time.
     fn end_recording_at(self: &Arc<Self>, only: Option<Instant>) {
-        let (rec, started, app) = {
+        let ((rec, started, app), command) = {
             let mut slot = self.recording.lock().unwrap();
             if only.is_some_and(|t| slot.as_ref().is_none_or(|(_, s, _)| *s != t)) {
                 return;
             }
             let Some(taken) = slot.take() else { return };
-            taken
+            (taken, self.command_recording.swap(false, Ordering::SeqCst))
         };
         rec.stop();
         self.busy.fetch_add(1, Ordering::SeqCst);
@@ -326,6 +349,7 @@ impl Engine {
             rec,
             held: started.elapsed().as_secs_f32(),
             app,
+            command,
         };
         if self.jobs.send(job).is_err() {
             self.busy.fetch_sub(1, Ordering::SeqCst);
@@ -343,22 +367,39 @@ impl Engine {
             // Its pre-started claude is not needed, unless a newer recording already
             // replaced it with its own.
             if self.recording.lock().unwrap().is_none() {
-                cleanup::discard_warm();
+                if job.command {
+                    cleanup::discard_command_warm();
+                } else {
+                    cleanup::discard_warm();
+                }
             }
             return;
         }
-        if let Err(e) = self.process(&samples, job.app) {
+        let result = if job.command {
+            self.process_command(&samples, job.app)
+        } else {
+            self.process(&samples, job.app)
+        };
+        if let Err(e) = result {
             self.notice(format!("{e:#}"));
         }
     }
 
     /// Hotkey pressed again or Escape: drop the recording.
     pub fn cancel_recording(&self) {
-        if let Some((rec, _, _)) = self.recording.lock().unwrap().take() {
-            // Dropping the handle also ends the mic thread; no need to wait for the samples.
-            rec.stop();
+        let command = {
+            let mut slot = self.recording.lock().unwrap();
+            if let Some((rec, _, _)) = slot.take() {
+                // Dropping the handle also ends the mic thread; no need to wait for the samples.
+                rec.stop();
+            }
+            self.command_recording.swap(false, Ordering::SeqCst)
+        };
+        if command {
+            cleanup::discard_command_warm();
+        } else {
+            cleanup::discard_warm();
         }
-        cleanup::discard_warm();
         self.settle();
     }
 
@@ -434,6 +475,100 @@ impl Engine {
             pasted,
             audio_secs,
             processing_secs: started.elapsed().as_secs_f32(),
+            command: false,
+        };
+        if let Err(e) = self
+            .history
+            .lock()
+            .unwrap()
+            .add(entry.clone(), cfg.history_limit)
+        {
+            log!("could not save history: {e:#}");
+        }
+        self.emit(Event::Dictation { entry });
+        Ok(())
+    }
+
+    /// A voice command: copies the selection, transcribes the instruction, asks
+    /// Claude and pastes the answer over the selection (or at the cursor when
+    /// nothing was selected). If anything fails before the paste, the target app is
+    /// left as it was; the spoken instruction itself is never pasted.
+    fn process_command(&self, samples: &[f32], app: String) -> Result<()> {
+        // Owned here so every early return kills it.
+        let warm = cleanup::take_command_warm();
+        let cfg = self.config();
+        let transcriber = self
+            .model
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(_, t)| t.clone())
+            .ok_or_else(|| anyhow!("the speech model was unloaded"))?;
+        let started = Instant::now();
+
+        // Copy now, right after the keys came up: the shortcut's modifiers are
+        // released, and the user has not yet moved on to another selection.
+        let selection = match paste::copy_selection().context("Could not read the selection")? {
+            Selection::Text(t) if t.trim().is_empty() => None,
+            Selection::Text(t) => Some(t),
+            Selection::Nothing => None,
+            Selection::NotText => {
+                return Err(anyhow!(
+                    "The selection isn't text, so the command can't use it. Nothing was changed."
+                ));
+            }
+        };
+        if let Some(sel) = &selection {
+            cleanup::check_selection(sel)?;
+        }
+
+        self.emit_progress(State::Transcribing);
+        let raw = transcriber.transcribe(samples, &cfg.language, &cfg.vocabulary)?;
+        let audio_secs = samples.len() as f32 / WHISPER_RATE as f32;
+        if raw.is_empty() {
+            self.notice("Didn't catch a command. Nothing was changed.");
+            return Ok(());
+        }
+        // Rules fix names in the instruction; the result is Claude's text and is
+        // left alone (a snippet trigger in it would be a surprise).
+        let instruction = replace::apply(&cfg.replacements, &raw);
+
+        self.emit_progress(State::Thinking);
+        let t = Instant::now();
+        let text = cleanup::apply_command(&instruction, selection.as_deref(), &cfg, warm)
+            .map_err(|e| anyhow!("The command failed, nothing was changed: {e:#}"))?;
+        log!(
+            "command: claude {:.2}s, selection {} chars",
+            t.elapsed().as_secs_f32(),
+            selection.as_ref().map_or(0, |s| s.chars().count())
+        );
+
+        let pasted = if cfg.auto_paste {
+            match paste::paste(&text, cfg.restore_clipboard) {
+                Ok(()) => true,
+                Err(e) => {
+                    if let Err(e) = paste::copy(&text) {
+                        log!("copy failed: {e:#}");
+                    }
+                    self.notice(format!("Could not paste, copied instead: {e:#}"));
+                    false
+                }
+            }
+        } else {
+            paste::copy(&text)?;
+            false
+        };
+
+        let entry = Entry {
+            id: now_ms(),
+            app,
+            raw,
+            text,
+            cleaned: true,
+            pasted,
+            audio_secs,
+            processing_secs: started.elapsed().as_secs_f32(),
+            command: true,
         };
         if let Err(e) = self
             .history
@@ -461,6 +596,11 @@ impl Engine {
             self.emit(Event::Recleaned { id, entry: None });
             return;
         };
+        if entry.command {
+            self.notice("Clean Up Again is not available for voice commands.");
+            self.emit(Event::Recleaned { id, entry: None });
+            return;
+        }
         let me = self.clone();
         std::thread::spawn(move || {
             let cfg = me.config().for_app(&entry.app);

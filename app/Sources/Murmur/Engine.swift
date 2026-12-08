@@ -58,6 +58,10 @@ struct Config: Codable, Equatable {
     var historyLimit: Int
     var handsFree: Bool
     var profiles: [AppProfile]
+    /// `Hotkey.noKeyCode` when no command shortcut is set.
+    var commandHotkeyKeyCode: UInt32
+    var commandHotkeyModifiers: UInt32
+    var commandModel: String
 }
 
 struct Dictation: Codable, Identifiable, Hashable {
@@ -69,7 +73,10 @@ struct Dictation: Codable, Identifiable, Hashable {
     var pasted: Bool
     var audioSecs: Float
     var processingSecs: Float
+    /// A voice command: `raw` is the spoken instruction, `text` the result. Absent for dictations.
+    var command: Bool?
 
+    var isCommand: Bool { command == true }
     var date: Date { Date(timeIntervalSince1970: Double(id) / 1000) }
     var words: Int { text.split(whereSeparator: \.isWhitespace).count }
 }
@@ -84,7 +91,7 @@ struct ModelInfo: Codable, Identifiable, Hashable {
 }
 
 enum EngineState: String, Codable {
-    case loading, idle, recording, transcribing, cleaning, noModel = "no_model"
+    case loading, idle, recording, transcribing, cleaning, thinking, noModel = "no_model"
 }
 
 struct DownloadProgress: Equatable {
@@ -160,7 +167,8 @@ final class Engine {
             model: "", hotkeyKeyCode: 49, hotkeyModifiers: 2048, inputDevice: "", language: "en",
             vocabulary: "", cleanup: true, claudeModel: "haiku", claudeTimeoutSecs: 15,
             cleanupPrompt: "", cleanupInstructions: "", replacements: [], cleanupMinWords: 0, localTidy: true, autoPaste: true, restoreClipboard: true, sounds: true,
-            showIndicator: true, historyLimit: 500, handsFree: false, profiles: [])
+            showIndicator: true, historyLimit: 500, handsFree: false, profiles: [],
+            commandHotkeyKeyCode: 49, commandHotkeyModifiers: 2560, commandModel: "sonnet")
     }
 
     func start() {
@@ -241,6 +249,11 @@ final class Engine {
 
     func beginRecording(app: String) {
         murmur_begin_recording(app)
+    }
+
+    /// Starts recording a voice command; ended and cancelled like a dictation.
+    func beginCommand(app: String) {
+        murmur_begin_command(app)
     }
 
     func endRecording() {

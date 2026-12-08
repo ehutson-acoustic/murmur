@@ -49,7 +49,7 @@ struct HistoryView: View {
                 } label: {
                     Label("Clean Up Again", systemImage: "sparkles")
                 }
-                .disabled(selected == nil || selected.map { engine.recleaning.contains($0.id) } == true)
+                .disabled(selected.map { $0.isCommand || engine.recleaning.contains($0.id) } ?? true)
                 .help("Run Claude cleanup again on the original transcript and copy the result")
             }
             ToolbarItem {
@@ -92,7 +92,10 @@ struct HistoryView: View {
             TableColumn("Text", value: \.text) { entry in
                 HStack(spacing: 6) {
                     Text(entry.text.replacingOccurrences(of: "\n", with: " ")).lineLimit(1)
-                    if engine.recleaning.contains(entry.id) {
+                    if entry.isCommand {
+                        Image(systemName: "text.cursor").foregroundStyle(.secondary)
+                            .help("Voice command: \(entry.raw)")
+                    } else if engine.recleaning.contains(entry.id) {
                         ProgressView().controlSize(.small)
                             .help("Cleaning up again…")
                     } else if entry.cleaned {
@@ -105,8 +108,10 @@ struct HistoryView: View {
         .contextMenu(forSelectionType: Dictation.ID.self) { ids in
             if let id = ids.first, let entry = engine.history.first(where: { $0.id == id }) {
                 Button("Copy") { engine.copy(entry.text) }
-                Button("Copy Original Transcript") { engine.copy(entry.raw) }
-                if ids.count == 1 {
+                Button(entry.isCommand ? "Copy Spoken Command" : "Copy Original Transcript") {
+                    engine.copy(entry.raw)
+                }
+                if ids.count == 1, !entry.isCommand {
                     Button("Clean Up Again") { engine.reclean(entry.id) }
                         .disabled(engine.recleaning.contains(entry.id))
                 }
@@ -135,7 +140,12 @@ struct HistoryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(entry.text).textSelection(.enabled)
-                    if entry.cleaned, entry.raw != entry.text {
+                    if entry.isCommand {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Voice command").font(.caption).foregroundStyle(.secondary)
+                            Text(entry.raw).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    } else if entry.cleaned, entry.raw != entry.text {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Original transcript").font(.caption).foregroundStyle(.secondary)
                             Text(entry.raw).foregroundStyle(.secondary).textSelection(.enabled)
@@ -146,7 +156,7 @@ struct HistoryView: View {
                             ProgressView().controlSize(.small)
                             Text("Cleaning up again…").font(.caption).foregroundStyle(.secondary)
                         }
-                    } else if !entry.cleaned {
+                    } else if !entry.cleaned, !entry.isCommand {
                         Text("Not cleaned up by Claude (cleanup was off, skipped or failed; filler words may have been removed locally). Use Clean Up Again to retry; the result is copied.")
                             .font(.caption).foregroundStyle(.secondary)
                     }

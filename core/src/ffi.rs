@@ -65,6 +65,19 @@ pub unsafe extern "C" fn murmur_begin_recording(app_name: *const c_char) {
     }
 }
 
+/// Starts recording a voice command for the selected text. Ended and cancelled
+/// like a dictation, with `murmur_end_recording` / `murmur_cancel_recording`.
+///
+/// # Safety
+/// `app_name` must be null or a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn murmur_begin_command(app_name: *const c_char) {
+    let app = unsafe { arg(app_name) };
+    if let Some(e) = engine() {
+        e.begin_command(&app);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn murmur_end_recording() {
     if let Some(e) = engine() {

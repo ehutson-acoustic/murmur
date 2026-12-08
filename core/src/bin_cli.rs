@@ -36,6 +36,19 @@ enum Cmd {
         #[arg(long)]
         profiles: Option<PathBuf>,
     },
+    /// Run a voice command through Claude as the app would, without recording,
+    /// copying or pasting: prints the text that would replace the selection.
+    Command {
+        /// The spoken instruction, e.g. "make this friendlier".
+        #[arg(long)]
+        instruction: String,
+        /// The selected text; leave out to test writing with nothing selected.
+        #[arg(long)]
+        selection: Option<String>,
+        /// Model to use instead of the configured `command_model`.
+        #[arg(long)]
+        model: Option<String>,
+    },
     /// List microphones.
     Devices,
     /// List models, installed and downloadable.
@@ -129,6 +142,24 @@ fn main() -> Result<()> {
             } else {
                 local();
             }
+        }
+        Cmd::Command {
+            instruction,
+            selection,
+            model,
+        } => {
+            let mut cfg = cfg;
+            if let Some(m) = model {
+                cfg.command_model = m;
+            }
+            let t = Instant::now();
+            let out = cleanup::apply_command(&instruction, selection.as_deref(), &cfg, None)?;
+            eprintln!(
+                "claude ({}): {:.2}s",
+                cfg.command_model,
+                t.elapsed().as_secs_f32()
+            );
+            println!("{out}");
         }
         Cmd::Devices => audio::input_devices().iter().for_each(|d| println!("{d}")),
         Cmd::Models => {

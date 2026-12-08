@@ -24,6 +24,11 @@ pub struct Entry {
     pub audio_secs: f32,
     /// Seconds from letting go of the hotkey to the paste.
     pub processing_secs: f32,
+    /// A voice command: `raw` is the spoken instruction and `text` Claude's result,
+    /// which replaced the selection. Left out of the file for dictations, so older
+    /// lines (without it) and newer ones read the same.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub command: bool,
 }
 
 pub struct History {
@@ -142,6 +147,7 @@ mod tests {
             pasted: true,
             audio_secs: 1.5,
             processing_secs: 0.5,
+            command: false,
         }
     }
 
@@ -235,6 +241,34 @@ mod tests {
         assert_eq!(ids(&loaded), [2, 1]);
         let e = &loaded.recent(1)[0];
         assert_eq!((e.app.as_str(), e.text.as_str()), ("Notes", "text 2"));
+    }
+
+    #[test]
+    fn command_flag_round_trips_and_old_lines_load() {
+        let path = temp_path("command");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // A line written before commands existed.
+        let old = r#"{"id":1,"app":"Notes","raw":"r","text":"t","cleaned":true,"pasted":true,"audio_secs":1.0,"processing_secs":0.5}"#;
+        std::fs::write(&path, format!("{old}\n")).unwrap();
+        let mut h = History::load_from(path.clone());
+        assert!(!h.get(1).unwrap().command);
+        h.add(
+            Entry {
+                command: true,
+                ..entry(2)
+            },
+            10,
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines[0], old);
+        let dictation = serde_json::to_string(&entry(3)).unwrap();
+        assert!(!dictation.contains("command"), "{dictation}");
+        assert!(lines[1].contains(r#""command":true"#), "{}", lines[1]);
+        let loaded = History::load_from(path);
+        assert!(loaded.get(2).unwrap().command);
+        assert!(!loaded.get(1).unwrap().command);
     }
 
     #[test]

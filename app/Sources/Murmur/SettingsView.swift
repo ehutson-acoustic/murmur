@@ -28,6 +28,11 @@ private struct GeneralSettings: View {
     @State private var engine = Engine.shared
     @State private var system = SystemStatus.shared
 
+    private var commandClashes: Bool {
+        engine.config.commandHotkeyKeyCode == engine.config.hotkeyKeyCode
+            && engine.config.commandHotkeyModifiers == engine.config.hotkeyModifiers
+    }
+
     var body: some View {
         Form {
             if !system.allSet || engine.state == .noModel || system.claudePath == nil {
@@ -83,6 +88,47 @@ private struct GeneralSettings: View {
                         ? "Tap the shortcut to start, tap again to paste. Holding it still works as hold-to-talk. Esc cancels."
                         : "Hold the shortcut while you speak; let go to paste. Esc cancels."
                 )
+                .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                LabeledContent("Command shortcut") {
+                    HStack {
+                        ShortcutRecorder(
+                            keyCode: $engine.config.commandHotkeyKeyCode,
+                            modifiers: $engine.config.commandHotkeyModifiers)
+                        if engine.config.commandHotkeyKeyCode != Hotkey.noKeyCode {
+                            Button {
+                                engine.config.commandHotkeyKeyCode = Hotkey.noKeyCode
+                                engine.config.commandHotkeyModifiers = 0
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Turn voice commands off")
+                        }
+                    }
+                }
+                if commandClashes {
+                    Label("Same as the dictation shortcut; choose another.", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                Picker("Command model", selection: $engine.config.commandModel) {
+                    Text("Haiku (fastest)").tag("haiku")
+                    Text("Sonnet").tag("sonnet")
+                    Text("Opus").tag("opus")
+                }
+                .disabled(engine.config.commandHotkeyKeyCode == Hotkey.noKeyCode)
+            } header: {
+                Text("Voice commands")
+            } footer: {
+                Text(
+                    "Select text in any app, hold the command shortcut and say what to do with it "
+                        + "(“make this friendlier”, “translate to German”); let go and the selection is "
+                        + "replaced. With nothing selected, Claude writes what you ask at the cursor. "
+                        + "The selected text and your instruction are sent to Anthropic through `claude -p`. "
+                        + "Esc cancels while you speak.")
                 .font(.caption).foregroundStyle(.secondary)
             }
 

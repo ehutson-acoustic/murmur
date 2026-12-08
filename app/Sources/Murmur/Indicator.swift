@@ -53,6 +53,8 @@ final class IndicatorModel {
     /// Hands-free recording is running and the next shortcut press ends it.
     var latched = false
     var shortcut = ""
+    /// The recording in progress is a voice command.
+    var command = false
 }
 
 private struct IndicatorView: View {
@@ -65,6 +67,7 @@ private struct IndicatorView: View {
             case .recording:
                 Circle().fill(.red).frame(width: 8, height: 8)
                 LevelBars(level: engine.level)
+                if model.command { Text("Command") }
                 Text(model.latched ? "tap \(model.shortcut) to finish · esc to cancel" : "esc to cancel")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -76,6 +79,9 @@ private struct IndicatorView: View {
             case .cleaning:
                 ProgressView().controlSize(.small)
                 Text("Cleaning up")
+            case .thinking:
+                ProgressView().controlSize(.small)
+                Text("Thinking…")
             default:
                 EmptyView()
             }

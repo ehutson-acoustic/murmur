@@ -7,6 +7,10 @@ use crate::replace::Replacement;
 
 pub const DEFAULT_MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
 
+/// `command_hotkey_key_code` when no command shortcut is set. Key code 0 is a real
+/// key (A), so "not set" needs a value no keyboard produces.
+pub const NO_HOTKEY: u32 = u32::MAX;
+
 /// Settings, stored as TOML in the data folder. The app edits them through
 /// `murmur_get_config` / `murmur_set_config` as JSON with the same field names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,6 +60,13 @@ pub struct Config {
     pub hands_free: bool,
     /// Per-app overrides, chosen by the app that has focus when recording starts.
     pub profiles: Vec<AppProfile>,
+    /// Hold-to-talk shortcut for voice commands on the selected text, or
+    /// [`NO_HOTKEY`] for none. Same encoding as `hotkey_key_code`.
+    pub command_hotkey_key_code: u32,
+    pub command_hotkey_modifiers: u32,
+    /// Model for voice commands. Separate from `claude_model` because rewriting,
+    /// translating and writing need a stronger model than tidying a transcript.
+    pub command_model: String,
 }
 
 /// Overrides for dictations into particular apps.
@@ -120,6 +131,11 @@ impl Default for Config {
             history_limit: 500,
             hands_free: false,
             profiles: Vec::new(),
+            // ⌥⇧Space: next to the dictation default ⌥Space. Carbon hot keys match
+            // modifiers exactly, so the two never trigger each other.
+            command_hotkey_key_code: 49,
+            command_hotkey_modifiers: 2048 | 512,
+            command_model: "sonnet".into(),
         }
     }
 }
@@ -276,6 +292,9 @@ mod tests {
                     ..AppProfile::default()
                 },
             ],
+            command_hotkey_key_code: NO_HOTKEY,
+            command_hotkey_modifiers: 0,
+            command_model: "opus".into(),
         }
     }
 
@@ -348,6 +367,22 @@ mod tests {
         let cfg: Config =
             serde_json::from_str("{\"replacements\": [{\"from\": \"x\", \"to\": \"y\"}]}").unwrap();
         assert_eq!(cfg.replacements[0].to, "y");
+    }
+
+    #[test]
+    fn unset_command_shortcut_round_trips() {
+        let path = temp_path("no-command");
+        let cfg = Config {
+            command_hotkey_key_code: NO_HOTKEY,
+            ..Config::default()
+        };
+        cfg.save_to(&path).unwrap();
+        assert_eq!(Config::load_from(&path).unwrap(), cfg);
+        // An older config gets the default command shortcut and model.
+        let old: Config = toml::from_str("hotkey_key_code = 40").unwrap();
+        assert_eq!(old.command_hotkey_key_code, 49);
+        assert_eq!(old.command_hotkey_modifiers, 2560);
+        assert_eq!(old.command_model, "sonnet");
     }
 
     #[test]

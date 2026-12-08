@@ -10,6 +10,7 @@ typedef void (*murmur_event_cb)(const char *json, void *ctx);
 char *murmur_start(murmur_event_cb callback, void *ctx);
 
 void murmur_begin_recording(const char *app_name);
+void murmur_begin_command(const char *app_name);      // voice command on the selection
 void murmur_end_recording(void);
 void murmur_cancel_recording(void);
 

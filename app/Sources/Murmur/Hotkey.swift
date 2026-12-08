@@ -63,12 +63,18 @@ final class Hotkey {
     private nonisolated static let signature = OSType(0x4D52_4D52)  // 'MRMR'
     private nonisolated static let shortcutID: UInt32 = 1
     private nonisolated static let cancelID: UInt32 = 2
+    private nonisolated static let commandID: UInt32 = 3
+    /// The command shortcut's key code when none is set (`NO_HOTKEY` in config.rs).
+    nonisolated static let noKeyCode: UInt32 = .max
 
     var onPress: () -> Void = {}
     var onRelease: () -> Void = {}
     var onCancel: () -> Void = {}
+    var onCommandPress: () -> Void = {}
+    var onCommandRelease: () -> Void = {}
 
     private var hotKeyRef: EventHotKeyRef?
+    private var commandRef: EventHotKeyRef?
     private var cancelRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private var flagMonitors: [Any] = []
@@ -94,6 +100,28 @@ final class Hotkey {
         }
         registered = (keyCode, modifiers)
         return true
+    }
+
+    /// The voice command shortcut: a regular hot key only (fn stays dictation-only),
+    /// hold-to-talk. Returns false when the shortcut is taken.
+    @discardableResult
+    func registerCommand(keyCode: UInt32, modifiers: UInt32) -> Bool {
+        unregisterCommand()
+        guard keyCode != Self.noKeyCode, keyCode != Self.fnKeyCode else { return true }
+        installHandlerOnce()
+        let id = EventHotKeyID(signature: Self.signature, id: Self.commandID)
+        let status = RegisterEventHotKey(
+            keyCode, modifiers, id, GetApplicationEventTarget(), 0, &commandRef)
+        guard status == noErr else {
+            commandRef = nil
+            return false
+        }
+        return true
+    }
+
+    func unregisterCommand() {
+        if let ref = commandRef { UnregisterEventHotKey(ref) }
+        commandRef = nil
     }
 
     /// Start swallowing Escape; it calls `onCancel`. Harmless if already armed.
@@ -147,6 +175,7 @@ final class Hotkey {
                     switch id.id {
                     case Hotkey.shortcutID: if pressed { me.onPress() } else { me.onRelease() }
                     case Hotkey.cancelID: if pressed { me.onCancel() }
+                    case Hotkey.commandID: if pressed { me.onCommandPress() } else { me.onCommandRelease() }
                     default: break
                     }
                 }
@@ -192,6 +221,7 @@ enum Shortcut {
 
     static func display(keyCode: UInt32, modifiers: UInt32) -> String {
         if keyCode == Hotkey.fnKeyCode { return "fn" }
+        if keyCode == Hotkey.noKeyCode { return "Not set" }
         var s = ""
         if modifiers & UInt32(controlKey) != 0 { s += "⌃" }
         if modifiers & UInt32(optionKey) != 0 { s += "⌥" }

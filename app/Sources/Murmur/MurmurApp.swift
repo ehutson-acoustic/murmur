@@ -54,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let indicator = IndicatorPanel()
     private var hotkeySuspended = false
     private var trigger = ShortcutTrigger()
+    /// The command shortcut started the recording in progress (or is held while the
+    /// engine refused to start). The dictation shortcut leaves it alone meanwhile.
+    private var commandActive = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if isAlreadyRunning() {
@@ -66,6 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if old.hotkeyKeyCode != new.hotkeyKeyCode || old.hotkeyModifiers != new.hotkeyModifiers {
                 self.registerHotkey(new)
+            }
+            if old.commandHotkeyKeyCode != new.commandHotkeyKeyCode
+                || old.commandHotkeyModifiers != new.commandHotkeyModifiers
+                || old.hotkeyKeyCode != new.hotkeyKeyCode || old.hotkeyModifiers != new.hotkeyModifiers {
+                self.registerCommandHotkey(new)
             }
         }
         engine.onStateChange = { [weak self] old, new in self?.stateChanged(from: old, to: new) }
@@ -82,7 +90,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.perform(action)
         }
         hotkey.onCancel = { Engine.shared.cancelRecording() }
+        // Hold-to-talk only; no hands-free latch for commands.
+        hotkey.onCommandPress = { [weak self] in
+            guard let self, !self.commandActive, Engine.shared.state != .recording else { return }
+            self.commandActive = true
+            IndicatorModel.shared.command = true
+            let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+            Engine.shared.beginCommand(app: app)
+        }
+        hotkey.onCommandRelease = { [weak self] in
+            guard let self, self.commandActive else { return }
+            self.commandActive = false
+            IndicatorModel.shared.command = false
+            Engine.shared.endRecording()
+        }
         registerHotkey(engine.config)
+        registerCommandHotkey(engine.config)
 
         let status = SystemStatus.shared
         status.refresh()
@@ -102,12 +125,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if suspend {
                     self.cancelIfRecording()
                     self.hotkey.unregister()
-                } else { self.registerHotkey(Engine.shared.config) }
+                    self.hotkey.unregisterCommand()
+                } else {
+                    self.registerHotkey(Engine.shared.config)
+                    self.registerCommandHotkey(Engine.shared.config)
+                }
             }
         }
     }
 
     private func perform(_ action: ShortcutTrigger.Action) {
+        // A command recording belongs to the command shortcut.
+        if commandActive { return }
         switch action {
         case .begin:
             let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
@@ -128,6 +157,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !hotkey.register(keyCode: cfg.hotkeyKeyCode, modifiers: cfg.hotkeyModifiers) {
             let name = Shortcut.display(keyCode: cfg.hotkeyKeyCode, modifiers: cfg.hotkeyModifiers)
             Notifier.show("\(name) is used by another app. Choose another shortcut in Settings.")
+        }
+    }
+
+    private func registerCommandHotkey(_ cfg: Config) {
+        guard !hotkeySuspended else { return }
+        cancelIfRecording()
+        let key = cfg.commandHotkeyKeyCode, mods = cfg.commandHotkeyModifiers
+        if key == cfg.hotkeyKeyCode && mods == cfg.hotkeyModifiers {
+            hotkey.unregisterCommand()
+            Notifier.show("The command shortcut is the same as the dictation shortcut. Choose another in Settings.")
+            return
+        }
+        if !hotkey.registerCommand(keyCode: key, modifiers: mods) {
+            let name = Shortcut.display(keyCode: key, modifiers: mods)
+            Notifier.show("\(name) is used by another app. Choose another command shortcut in Settings.")
         }
     }
 
@@ -152,9 +196,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hotkey.disarmCancel()
             trigger.recordingEnded()
             IndicatorModel.shared.latched = false
+            commandActive = false
+            IndicatorModel.shared.command = false
         }
         switch new {
-        case .recording, .transcribing, .cleaning:
+        case .recording, .transcribing, .cleaning, .thinking:
             if cfg.showIndicator { indicator.show() }
         default:
             indicator.hide()

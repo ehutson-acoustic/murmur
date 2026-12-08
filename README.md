@@ -46,13 +46,20 @@ On first launch, Settings opens with a setup checklist:
 - Hold **⌥Space** (or fn, or your own shortcut), speak, and let go.
 - Press **Esc** while recording to cancel: nothing is transcribed or pasted. Esc is only intercepted while recording.
 - **Hands-free** (General tab, off by default): tap the shortcut (under 0.3 s) to start, tap again to stop and paste. Holding it still works as hold-to-talk. The pill says "tap <shortcut> to finish" while latched. Recordings stop on their own after 10 minutes.
-- A pill near the bottom of the screen shows a live level meter while you speak, then "Transcribing" and "Cleaning up".
+- **Voice commands** ("edit by voice"): select text in any app, hold **⌥⇧Space** (the command shortcut, set or turned off on the General tab), say what to do ("make this friendlier", "translate to German", "turn this into bullet points", "fix the grammar"), and let go. The selection is replaced with Claude's result. With nothing selected, Claude writes what you asked for at the cursor ("write a two-line out-of-office message"). Hold-to-talk only; Esc cancels while you speak; the fn key stays dictation-only.
+  - When you let go, Murmur copies the selection with a synthetic ⌘C (after the shortcut's modifier keys are up, so they can't turn it into another shortcut), reads it, and puts your clipboard back. If the clipboard does not change within 0.35 s, nothing was selected. Selections over 20,000 characters, or that aren't text, are refused with a notice.
+  - Claude runs with a command prompt (the instruction and the selection in separate tags; the selection is treated as text to edit, never as instructions) and the **Command model** (Sonnet by default: rewriting and translating need more than the Haiku that tidies transcripts). It is started when you press the shortcut, like cleanup. The time limit is 30 s plus 1 s per 250 characters of selection, at most 2 minutes. If Claude fails or times out, nothing in the app changes and a notice says so; the spoken instruction is never pasted.
+  - Replacement rules apply to the spoken instruction (to fix names), not to Claude's result.
+  - **Privacy:** the selected text, not just what you say, is sent to Anthropic through `claude -p` with your Claude Code login.
+  - Limits: apps that copy the current line when nothing is selected (VS Code, some editors) send that line as the selection, and the result is inserted instead of replacing it. Clipboard managers may record the copied selection, since the target app writes it. Claude can't be cancelled once it is thinking (undo in the target app reverts the paste).
+  - History lists commands with the spoken instruction and the result (which you can copy). Clean Up Again and Paste Original Transcript are not offered for them.
+- A pill near the bottom of the screen shows a live level meter while you speak, then "Transcribing" and "Cleaning up" ("Command" while you speak a command, then "Thinking…").
 - With cleanup on, Murmur starts `claude` when you start speaking, so it is ready for the transcript when whisper finishes; it is stopped if the recording is discarded.
 - The menu-bar icon is red while recording and orange while working.
 - The **menu** has: Paste Last Dictation, Paste Original Transcript (the raw whisper text of the last dictation, when cleanup changed it), Clean Up Last Dictation Again (re-runs Claude cleanup with the current settings, including the profile for the app it was dictated into, and copies the result instead of pasting), Recent Dictations (choose one to copy it), History…, quick toggles for cleanup, auto-paste, language and microphone, Settings…, and Quit.
 - The **History** window lets you search every dictation, compare it with the original transcript, copy or delete entries, and Clean Up Again (the updated text replaces the entry and is copied, not pasted).
 - **Settings** has six tabs:
-  - **General:** shortcut, fn key, hands-free, paste options, sounds, indicator, Open at Login.
+  - **General:** shortcut, fn key, hands-free, command shortcut and model, paste options, sounds, indicator, Open at Login.
   - **Speech:** model download and choice, language, microphone, vocabulary.
   - **Cleanup:** on/off, Claude model, timeout, a minimum length below which dictations are pasted without cleanup, your own style instructions, and an optional custom system prompt that replaces the built-in one. With the built-in prompt, a reply much longer than the transcript is discarded as Claude answering instead of cleaning up; a custom prompt skips that check. With a custom prompt the message to Claude is just the transcript in `<transcript>` tags, so your prompt alone says what to do with it.
   - **Local tidy-up** (on the Cleanup tab, on by default): when Claude is not used (cleanup off, a short dictation skipped, or Claude offline, not signed in or timed out), Murmur removes filler words itself instead of pasting the raw transcript. It runs on this Mac in microseconds and is deliberately conservative: it removes "um", "uh", "er", "erm", "uhm", "hmm", "mm" (and stretched spellings) with the commas and ellipses around them, collapses stuttered "I I", "the the", "to to" (a short list of function words; "had had", "that that", "very very" and numbers stay), and repairs spacing, doubled commas and capitalisation. It leaves "like", "you know", "so", "I mean" and self-corrections alone. English only (`en`, `en-US`, ...): with another language or `auto` the text is pasted as transcribed, because "um" and "er" are real words in German and Dutch. Replacement rules still apply. History keeps `raw` as whisper heard it; the entry counts as not cleaned by Claude, so Clean Up Again stays available (it never falls back to the local tidy-up). `murmur-cli transcribe` prints a `tidy:` line when Claude is skipped or fails, or with `--no-cleanup`. The log says which path ran.
@@ -78,6 +85,8 @@ Everything lives in `~/Library/Application Support/murmur/`:
 ```sh
 say -o /tmp/t.wav --data-format=LEI16@16000 "um so we should uh ship on friday no wait monday"
 target/release/murmur-cli transcribe /tmp/t.wav    # raw and cleaned text, no paste
+target/release/murmur-cli command --instruction "make this friendlier" --selection "send me the report now"
+                                                   # a voice command without the voice; --model to compare
 target/release/murmur-cli devices                  # microphones
 target/release/murmur-cli models                   # installed and downloadable models
 ```
@@ -104,6 +113,5 @@ target/release/murmur-cli models                   # installed and downloadable 
 ## Not done yet
 
 - No streaming. Transcription starts when you let go.
-- No hands-free mode (tap to start, tap to stop).
 - No per-app styles.
 - No notarized build, so it only runs on Macs that build it themselves.

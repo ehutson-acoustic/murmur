@@ -1,6 +1,6 @@
 //! Puts text into the focused app: clipboard plus a synthetic paste shortcut.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
@@ -64,6 +64,85 @@ pub fn paste(text: &str, restore_clipboard: bool) -> Result<()> {
 pub fn copy(text: &str) -> Result<()> {
     arboard::Clipboard::new()?.set_text(text)?;
     Ok(())
+}
+
+/// What the focused app had selected, as seen through a synthetic copy.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Selection {
+    Text(String),
+    /// The copy shortcut did not change the clipboard: nothing was selected (or the
+    /// app has no copy, or ignored it).
+    Nothing,
+    /// Something was copied, but not as text (an image, a file).
+    NotText,
+}
+
+/// How long the focused app gets to answer the copy shortcut. Native apps take a
+/// few milliseconds, Electron and web apps up to ~100 ms; past this, assume
+/// nothing was selected.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const COPY_WAIT: Duration = Duration::from_millis(350);
+/// How long to wait for the user to let go of the command shortcut's modifier keys.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MODIFIER_WAIT: Duration = Duration::from_millis(500);
+
+/// Waits until `done` returns true, checking every 10 ms, for at most `limit`.
+/// Returns whether it did.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let until = Instant::now() + limit;
+    loop {
+        if done() {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Copies the focused app's selection with a synthetic copy shortcut and puts the
+/// user's clipboard back. Call it after the shortcut keys are released: modifiers
+/// still held could turn the copy into another shortcut. Runs on any thread.
+#[cfg(target_os = "macos")]
+pub fn copy_selection() -> Result<Selection> {
+    // enigo sets the event's modifier flags itself, so held keys should not leak
+    // into the copy, but not every app reads the flags from the event: wait briefly.
+    if !wait_until(MODIFIER_WAIT, || !mac::modifiers_held()) {
+        crate::log!("modifier keys still held; copying the selection anyway");
+    }
+    let snapshot = mac::snapshot();
+    let before = mac::change_count();
+
+    let mut enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("keyboard: {e}"))?;
+    // The C key's virtual keycode (kVK_ANSI_C), not Key::Unicode: see `paste`.
+    enigo
+        .key(Key::Meta, Direction::Press)
+        .and_then(|_| enigo.key(Key::Other(8), Direction::Click))
+        .and_then(|_| enigo.key(Key::Meta, Direction::Release))
+        .map_err(|e| anyhow!("sending the copy shortcut: {e}"))?;
+
+    if !wait_until(COPY_WAIT, || mac::change_count() != before) {
+        return Ok(Selection::Nothing);
+    }
+    // Some apps clear the pasteboard first and write a moment later.
+    let mut text = None;
+    wait_until(Duration::from_millis(100), || {
+        text = mac::read_text();
+        text.is_some()
+    });
+    let copied = mac::change_count();
+    mac::restore(&snapshot, copied);
+    Ok(match text {
+        Some(t) => Selection::Text(t),
+        None => Selection::NotText,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn copy_selection() -> Result<Selection> {
+    Err(anyhow!("voice commands are only supported on macOS"))
 }
 
 /// Most bytes a clipboard snapshot holds. Past this, further types are skipped rather
@@ -180,6 +259,33 @@ mod mac {
         })
     }
 
+    pub fn change_count() -> isize {
+        NSPasteboard::generalPasteboard().changeCount()
+    }
+
+    /// The plain text on the general pasteboard, if any.
+    pub fn read_text() -> Option<String> {
+        autoreleasepool(|_| {
+            NSPasteboard::generalPasteboard()
+                .stringForType(unsafe { NSPasteboardTypeString })
+                .map(|s| s.to_string())
+        })
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceFlagsState(state: i32) -> u64;
+    }
+
+    /// Whether shift, control, option or command is physically held right now.
+    pub fn modifiers_held() -> bool {
+        const HID_SYSTEM_STATE: i32 = 1; // kCGEventSourceStateHIDSystemState
+        // kCGEventFlagMask{Shift, Control, Alternate, Command}
+        const MASK: u64 = 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | 0x0010_0000;
+        // SAFETY: a plain query of the current modifier state; no pointers involved.
+        unsafe { CGEventSourceFlagsState(HID_SYSTEM_STATE) & MASK != 0 }
+    }
+
     /// Clears the pasteboard and writes `items` (none leaves it empty).
     fn write_items(items: Vec<Retained<NSPasteboardItem>>) -> Result<isize> {
         let board = NSPasteboard::generalPasteboard();
@@ -281,6 +387,19 @@ mod mac {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_until_stops_early_or_gives_up() {
+        let mut calls = 0;
+        assert!(wait_until(Duration::from_secs(5), || {
+            calls += 1;
+            calls == 3
+        }));
+        assert_eq!(calls, 3);
+        let started = Instant::now();
+        assert!(!wait_until(Duration::from_millis(50), || false));
+        assert!(started.elapsed() >= Duration::from_millis(50));
+    }
 
     #[test]
     fn budget_takes_what_fits_and_skips_the_rest() {

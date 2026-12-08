@@ -20,6 +20,7 @@ struct MenuBarIcon: View {
         switch engine.state {
         case .recording: symbol("mic.fill", color: .systemRed)
         case .transcribing, .cleaning: symbol("waveform", color: .systemOrange)
+        case .thinking: symbol("sparkles", color: .systemOrange)
         case .loading: symbol("hourglass", color: nil)
         case .noModel: symbol("exclamationmark.triangle", color: nil)
         case .idle: symbol("waveform", color: nil)
@@ -70,12 +71,13 @@ struct MenuContent: View {
             guard let raw = engine.history.first?.raw else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { Engine.shared.paste(raw) }
         }
-        .disabled(engine.history.first.map { $0.raw == $0.text } ?? true)
+        // A command's `raw` is the spoken instruction, not something to paste.
+        .disabled(engine.history.first.map { $0.isCommand || $0.raw == $0.text } ?? true)
 
         Button(engine.recleaning.isEmpty ? "Clean Up Last Dictation Again" : "Cleaning Up Again…") {
             if let id = engine.history.first?.id { engine.reclean(id) }
         }
-        .disabled(engine.history.isEmpty || !engine.recleaning.isEmpty)
+        .disabled((engine.history.first?.isCommand ?? true) || !engine.recleaning.isEmpty)
 
         Menu("Recent Dictations") {
             if engine.history.isEmpty {
@@ -125,6 +127,7 @@ struct MenuContent: View {
         case .recording: "Listening…"
         case .transcribing: "Transcribing…"
         case .cleaning: "Cleaning up…"
+        case .thinking: "Thinking…"
         }
     }
 
