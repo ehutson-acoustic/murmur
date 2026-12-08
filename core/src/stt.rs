@@ -9,15 +9,13 @@ use crate::audio::WHISPER_RATE;
 
 pub struct Transcriber {
     ctx: WhisperContext,
-    language: String,
-    vocabulary: String,
 }
 
 impl Transcriber {
-    pub fn load(model: &Path, language: &str, vocabulary: &str) -> Result<Self> {
+    pub fn load(model: &Path) -> Result<Self> {
         if !model.exists() {
             return Err(anyhow!(
-                "whisper model not found at {}. Run scripts/download-model.sh first.",
+                "whisper model not found at {}. Choose or download a model in Settings.",
                 model.display()
             ));
         }
@@ -26,14 +24,12 @@ impl Transcriber {
         let path = model.to_str().context("model path is not UTF-8")?;
         let ctx = WhisperContext::new_with_params(path, WhisperContextParameters::default())
             .map_err(|e| anyhow!("loading {}: {e}", model.display()))?;
-        Ok(Self {
-            ctx,
-            language: language.to_string(),
-            vocabulary: vocabulary.to_string(),
-        })
+        Ok(Self { ctx })
     }
 
-    pub fn transcribe(&self, samples: &[f32]) -> Result<String> {
+    /// `language` is a code such as "en", or "auto"; `vocabulary` primes whisper with
+    /// names and jargon it should expect.
+    pub fn transcribe(&self, samples: &[f32], language: &str, vocabulary: &str) -> Result<String> {
         // whisper.cpp wants at least one second of audio.
         let mut audio = samples.to_vec();
         let min = WHISPER_RATE as usize + WHISPER_RATE as usize / 10;
@@ -46,14 +42,14 @@ impl Transcriber {
             .create_state()
             .map_err(|e| anyhow!("creating whisper state: {e}"))?;
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        let lang = if self.language == "auto" {
+        let lang = if language == "auto" {
             None
         } else {
-            Some(self.language.as_str())
+            Some(language)
         };
         params.set_language(lang);
-        if !self.vocabulary.is_empty() {
-            params.set_initial_prompt(&self.vocabulary);
+        if !vocabulary.is_empty() {
+            params.set_initial_prompt(vocabulary);
         }
         params.set_no_context(true);
         params.set_suppress_blank(true);

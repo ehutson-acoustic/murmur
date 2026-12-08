@@ -1,0 +1,3 @@
+[env]
+# Match the app's minimum macOS (app/Package.swift); whisper.cpp's cmake build reads it.
+MACOSX_DEPLOYMENT_TARGET = "14.0"

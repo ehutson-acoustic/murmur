@@ -1,74 +1,90 @@
 # Murmur
 
-A local dictation app in the style of Wispr Flow. Hold a hotkey and speak. When you let go, the text is transcribed on your machine with whisper.cpp, tidied up by Claude through the `claude` CLI, and pasted into the app that has focus.
+A local dictation app for macOS in the style of Wispr Flow. Hold a shortcut, or the fn key, and speak. When you let go, whisper.cpp transcribes the audio on your Mac, Claude tidies the text through the `claude` CLI, and Murmur pastes it into the app you're using.
 
-The app is pure Rust and runs from the menu bar. macOS is the main target.
+- **App** (`app/`): SwiftUI. It provides the menu-bar item, the Settings and History windows, the floating "listening" pill, the hold-to-talk shortcut, permissions, and Open at Login.
+- **Engine** (`core/`): Rust, linked into the app as a static library through a small C interface. It does microphone capture, transcription, cleanup, paste, history and model downloads.
 
-## Setup
+## Build and install
+
+Requirements:
+
+- Xcode
+- Rust
+- `brew install cmake` (whisper.cpp builds from source)
+- [Claude Code](https://claude.com/claude-code), signed in once in a terminal, for cleanup
 
 ```sh
-brew install cmake                 # whisper.cpp builds from source
-scripts/download-model.sh          # large-v3-turbo-q5_0, ~550 MB
-cargo build --release
-./target/release/murmur            # menu-bar app
+make install     # builds build/Murmur.app and copies it to ~/Applications
+open ~/Applications/Murmur.app
 ```
 
-Check the pipeline without the microphone:
+On first launch, Settings opens with a setup checklist:
 
-```sh
-say -o /tmp/t.wav --data-format=LEI16@16000 "um so we should uh ship on friday no wait monday"
-./target/release/murmur transcribe /tmp/t.wav
-```
+| Item | How to fix it |
+|---|---|
+| Microphone | Click **Allow…** |
+| Accessibility | Needed to paste into other apps and to use the fn key. Click **Open Settings…** and turn on Murmur. |
+| Speech model | On the **Speech** tab, use the selected model or download one. `large-v3-turbo-q5_0` is the recommended default. |
+| Claude Code CLI | Found automatically in `~/.local/bin` and the other usual places |
+
+**Signing:** run `scripts/make-signing-cert.sh` once. It creates a self-signed "Murmur Local Signing" certificate in your login keychain, and `scripts/build-app.sh` signs every build with it, so macOS keeps Murmur's permissions across rebuilds. `$MURMUR_SIGN_IDENTITY` overrides the choice. With no certificate at all, the app is signed ad hoc and you have to turn Accessibility off and on again after each build.
 
 ## Use
 
-- Hold **Option+Space**, speak, and let go. The tray dot turns red while recording and amber while working, then the text is pasted.
-- From the tray menu you can turn cleanup on or off, copy the last dictation, open the config, or quit.
+- Hold **⌥Space** (or fn, or your own shortcut), speak, and let go.
+- A pill near the bottom of the screen shows a live level meter while you speak, then "Transcribing" and "Cleaning up".
+- The menu-bar icon is red while recording and orange while working.
+- The **menu** has: Paste Last Dictation, Recent Dictations (choose one to copy it), History…, quick toggles for cleanup, auto-paste, language and microphone, Settings…, and Quit.
+- The **History** window lets you search every dictation, compare it with the original transcript, and copy or delete entries.
+- **Settings** has four tabs:
+  - **General:** shortcut, fn key, paste options, sounds, indicator, Open at Login.
+  - **Speech:** model download and choice, language, microphone, vocabulary.
+  - **Cleanup:** on/off, Claude model, timeout, your own style instructions.
+  - **History:** how many dictations to keep, the data folder, the log.
 
-The first launch asks for two macOS permissions. Both go to the app that started Murmur (Terminal, iTerm, your IDE) until Murmur is packaged as an `.app`:
+## Files
 
-| Permission | Why |
-|---|---|
-| Microphone | Recording |
-| Accessibility (System Settings → Privacy & Security) | Sending ⌘V to paste |
-
-## Config
-
-Run `murmur config-path` to find the config file. Murmur writes it with the defaults on first run.
-
-| Key | Default | |
-|---|---|---|
-| `model` | `.../murmur/models/ggml-large-v3-turbo-q5_0.bin` | Any whisper.cpp ggml model |
-| `hotkey` | `Alt+Space` | Hold-to-talk shortcut, e.g. `Control+Shift+Space` |
-| `language` | `en` | Language code or `auto` |
-| `vocabulary` | `""` | Names and jargon whisper should expect; passed as its initial prompt |
-| `cleanup` | `true` | Run the transcript through Claude |
-| `claude_model` | `haiku` | Passed to `claude --model` |
-| `claude_timeout_secs` | `15` | Murmur pastes the raw text if Claude takes longer |
-| `cleanup_instructions` | `""` | Extra style rules, e.g. "Use British spelling" |
-| `restore_clipboard` | `true` | Puts back what was on the clipboard before the paste |
-| `sounds` | `true` | Plays a sound when recording starts and stops |
-
-## How cleanup works
-
-`claude -p --model haiku --tools "" --no-session-persistence --strict-mcp-config --setting-sources ""` runs from an empty temporary folder. The transcript goes in on stdin, wrapped in `<transcript>` tags. The system prompt tells Claude to clean the text and never to answer it or act on it. If Claude fails, times out, or returns something much longer than the input, Murmur pastes the raw transcript instead. Each call takes about 1.5–2 s.
-
-## Layout
+Everything lives in `~/Library/Application Support/murmur/`:
 
 | File | |
 |---|---|
-| `src/app.rs` | Tray, hotkey, event loop, worker pipeline |
-| `src/audio.rs` | Microphone capture (cpal), downmix and resampling to 16 kHz |
-| `src/stt.rs` | whisper.cpp through `whisper-rs` (Metal) |
-| `src/cleanup.rs` | `claude -p` call and its prompt |
-| `src/paste.rs` | Clipboard plus synthetic ⌘V (arboard, enigo) |
-| `src/icons.rs` | Tray icons drawn in code |
-| `src/config.rs` | TOML config |
+| `config.toml` | Settings (the app edits this) |
+| `history.jsonl` | Dictations, one JSON object per line |
+| `murmur.log` | Engine log; check it when something goes wrong |
+| `models/` | whisper.cpp models |
+
+## Command line
+
+`make cli` builds `target/release/murmur-cli`, which uses the same engine:
+
+```sh
+say -o /tmp/t.wav --data-format=LEI16@16000 "um so we should uh ship on friday no wait monday"
+target/release/murmur-cli transcribe /tmp/t.wav    # raw and cleaned text, no paste
+target/release/murmur-cli devices                  # microphones
+target/release/murmur-cli models                   # installed and downloadable models
+```
+
+## Layout
+
+| Path | |
+|---|---|
+| `app/Sources/Murmur/MurmurApp.swift` | App, scenes, app delegate (hotkey → engine, sounds, indicator) |
+| `app/Sources/Murmur/Engine.swift` | Swift side of the bridge: observable state, settings, history |
+| `app/Sources/Murmur/MenuContent.swift` | Menu-bar icon and menu |
+| `app/Sources/Murmur/SettingsView.swift` | Settings tabs, shortcut recorder |
+| `app/Sources/Murmur/HistoryView.swift` | History window |
+| `app/Sources/Murmur/Hotkey.swift` | Carbon hot key (press and release), fn-key monitor, key names |
+| `app/Sources/Murmur/Indicator.swift` | Floating pill (non-activating panel) |
+| `app/Sources/Murmur/System.swift` | Permissions, login item, notifications, sounds |
+| `app/Sources/CMurmur/murmur.h` | C interface; must match `core/src/ffi.rs` |
+| `core/src/engine.rs` | Record → transcribe → clean up → paste → history, as events |
+| `core/src/{audio,stt,cleanup,paste,history,models,config,logging}.rs` | The pieces |
+| `scripts/build-app.sh`, `scripts/make-icon.swift` | Bundle, icon, signing |
 
 ## Not done yet
 
-- No `.app` bundle yet, so permissions and login-item launch go to the terminal that started Murmur.
-- Wispr's Fn-key trigger needs a low-level event tap; Murmur uses a regular global shortcut.
-- No streaming: transcription starts when you let go.
-- No history window, per-app styles, or personal dictionary beyond `vocabulary`.
-- Linux (X11) should build, since the crates support it, but it is untested.
+- No streaming. Transcription starts when you let go.
+- No hands-free mode (tap to start, tap to stop).
+- No per-app styles.
+- No notarized build, so it only runs on Macs that build it themselves.

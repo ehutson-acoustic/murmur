@@ -1,10 +1,4 @@
-mod app;
-mod audio;
-mod cleanup;
-mod config;
-mod icons;
-mod paste;
-mod stt;
+//! Command-line access to the engine, for testing without the app.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -12,20 +6,18 @@ use std::time::Instant;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
-use config::Config;
+use murmur_core::config::{self, Config};
+use murmur_core::{audio, cleanup, models, stt};
 
-/// Hold a hotkey, speak, and the text is typed into the focused app.
 #[derive(Parser)]
-#[command(version)]
+#[command(version, about = "Murmur's engine from the command line")]
 struct Cli {
     #[command(subcommand)]
-    command: Option<Cmd>,
+    command: Cmd,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run the menu-bar app (the default).
-    Run,
     /// Transcribe a WAV file and print the raw and cleaned text, without pasting.
     Transcribe {
         wav: PathBuf,
@@ -33,22 +25,24 @@ enum Cmd {
         #[arg(long)]
         no_cleanup: bool,
     },
+    /// List microphones.
+    Devices,
+    /// List models, installed and downloadable.
+    Models,
     /// Print the config file path.
     ConfigPath,
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
     let cfg = Config::load()?;
-    match cli.command.unwrap_or(Cmd::Run) {
-        Cmd::Run => app::run(cfg),
+    match Cli::parse().command {
         Cmd::Transcribe { wav, no_cleanup } => {
             let samples = audio::read_wav(&wav)?;
             let t = Instant::now();
-            let transcriber = stt::Transcriber::load(&cfg.model, &cfg.language, &cfg.vocabulary)?;
+            let transcriber = stt::Transcriber::load(&cfg.model)?;
             eprintln!("model loaded in {:.2}s", t.elapsed().as_secs_f32());
             let t = Instant::now();
-            let raw = transcriber.transcribe(&samples)?;
+            let raw = transcriber.transcribe(&samples, &cfg.language, &cfg.vocabulary)?;
             eprintln!(
                 "whisper: {:.1}s of audio in {:.2}s",
                 samples.len() as f32 / audio::WHISPER_RATE as f32,
@@ -65,11 +59,15 @@ fn main() -> Result<()> {
                     Err(e) => eprintln!("cleanup failed: {e:#}"),
                 }
             }
-            Ok(())
         }
-        Cmd::ConfigPath => {
-            println!("{}", config::config_path().display());
-            Ok(())
+        Cmd::Devices => audio::input_devices().iter().for_each(|d| println!("{d}")),
+        Cmd::Models => {
+            for m in models::list() {
+                let mark = if m.installed { "installed" } else { "" };
+                println!("{:<22} {:<10} {}", m.name, mark, m.description);
+            }
         }
+        Cmd::ConfigPath => println!("{}", config::config_path().display()),
     }
+    Ok(())
 }

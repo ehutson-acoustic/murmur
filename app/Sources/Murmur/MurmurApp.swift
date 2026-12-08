@@ -1,0 +1,162 @@
+import AppKit
+import SwiftUI
+
+@main
+struct MurmurApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
+    var body: some Scene {
+        MenuBarExtra {
+            MenuContent()
+        } label: {
+            MenuBarIcon()
+        }
+        .menuBarExtraStyle(.menu)
+
+        Settings {
+            SettingsView()
+                .appWindow()
+        }
+
+        Window("History", id: WindowID.history) {
+            HistoryView()
+                .appWindow()
+        }
+        .defaultSize(width: 760, height: 480)
+    }
+}
+
+enum WindowID {
+    static let history = "history"
+}
+
+/// Opens windows from places without a SwiftUI environment (the app delegate).
+/// The menu-bar label is on screen from launch, so it hands over its actions.
+@MainActor
+enum Windows {
+    static var openWindow: OpenWindowAction?
+    static var openSettingsAction: OpenSettingsAction?
+
+    static func settings() {
+        NSApp.activate()
+        openSettingsAction?()
+    }
+
+    static func history() {
+        NSApp.activate()
+        openWindow?(id: WindowID.history)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let hotkey = Hotkey()
+    private let indicator = IndicatorPanel()
+    private var hotkeySuspended = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if isAlreadyRunning() {
+            NSApp.terminate(nil)
+            return
+        }
+
+        let engine = Engine.shared
+        engine.onConfigChange = { [weak self] old, new in
+            guard let self else { return }
+            if old.hotkeyKeyCode != new.hotkeyKeyCode || old.hotkeyModifiers != new.hotkeyModifiers {
+                self.registerHotkey(new)
+            }
+        }
+        engine.onStateChange = { [weak self] old, new in self?.stateChanged(from: old, to: new) }
+        engine.start()
+
+        hotkey.onPress = {
+            let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+            Engine.shared.beginRecording(app: app)
+        }
+        hotkey.onRelease = { Engine.shared.endRecording() }
+        registerHotkey(engine.config)
+
+        let status = SystemStatus.shared
+        status.refresh()
+        if !status.allSet || engine.state == .noModel || engine.startError != nil {
+            status.watch()
+            // Give the menu-bar label a moment to hand over the window actions.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { Windows.settings() }
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: .suspendHotkey, object: nil, queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let suspend = note.object as? Bool ?? false
+                self.hotkeySuspended = suspend
+                if suspend { self.hotkey.unregister() } else { self.registerHotkey(Engine.shared.config) }
+            }
+        }
+    }
+
+    private func registerHotkey(_ cfg: Config) {
+        guard !hotkeySuspended else { return }
+        if !hotkey.register(keyCode: cfg.hotkeyKeyCode, modifiers: cfg.hotkeyModifiers) {
+            let name = Shortcut.display(keyCode: cfg.hotkeyKeyCode, modifiers: cfg.hotkeyModifiers)
+            Notifier.show("\(name) is used by another app. Choose another shortcut in Settings.")
+        }
+    }
+
+    private func stateChanged(from old: EngineState, to new: EngineState) {
+        let cfg = Engine.shared.config
+        if cfg.sounds {
+            if new == .recording { Sounds.play("Tink") }
+            if old == .recording { Sounds.play("Pop") }
+        }
+        switch new {
+        case .recording, .transcribing, .cleaning:
+            if cfg.showIndicator { indicator.show() }
+        default:
+            indicator.hide()
+        }
+    }
+
+    private func isAlreadyRunning() -> Bool {
+        guard let id = Bundle.main.bundleIdentifier else { return false }
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .filter { $0 != NSRunningApplication.current }
+        others.first?.activate()
+        return !others.isEmpty
+    }
+}
+
+extension Notification.Name {
+    /// Posted with `true` while the shortcut recorder is listening, `false` after.
+    static let suspendHotkey = Notification.Name("MurmurSuspendHotkey")
+}
+
+// MARK: Windows in a menu-bar app
+
+/// A menu-bar app has no Dock icon. While one of its windows is open it becomes a
+/// regular app, so the window can be found with ⌘-Tab and comes to the front.
+private struct AppWindow: ViewModifier {
+    @MainActor static var open = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                Self.open += 1
+                NSApp.setActivationPolicy(.regular)
+                NSApp.activate()
+            }
+            .onDisappear {
+                Self.open -= 1
+                if Self.open <= 0 {
+                    Self.open = 0
+                    NSApp.setActivationPolicy(.accessory)
+                }
+            }
+    }
+}
+
+extension View {
+    func appWindow() -> some View { modifier(AppWindow()) }
+}

@@ -1,0 +1,338 @@
+import AppKit
+import SwiftUI
+
+struct SettingsView: View {
+    var body: some View {
+        TabView {
+            GeneralSettings()
+                .tabItem { Label("General", systemImage: "gearshape") }
+            SpeechSettings()
+                .tabItem { Label("Speech", systemImage: "waveform") }
+            CleanupSettings()
+                .tabItem { Label("Cleanup", systemImage: "sparkles") }
+            HistorySettings()
+                .tabItem { Label("History", systemImage: "clock") }
+        }
+        .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// MARK: General
+
+private struct GeneralSettings: View {
+    @State private var engine = Engine.shared
+    @State private var system = SystemStatus.shared
+
+    var body: some View {
+        Form {
+            if !system.allSet || engine.state == .noModel || system.claudePath == nil {
+                Section("Setup") {
+                    SetupRow(
+                        title: "Microphone", ok: system.microphone == .authorized,
+                        detail: "To hear you.", action: "Allow…"
+                    ) { system.requestMicrophone() }
+                    SetupRow(
+                        title: "Accessibility", ok: system.accessibility,
+                        detail: "To paste into other apps and to use the fn key.",
+                        action: "Open Settings…"
+                    ) { system.requestAccessibility() }
+                    SetupRow(
+                        title: "Speech model", ok: engine.state != .noModel,
+                        detail: "Choose or download one on the Speech tab.", action: nil
+                    ) {}
+                    SetupRow(
+                        title: "Claude Code CLI", ok: system.claudePath != nil,
+                        detail: "Needed for cleanup. Install Claude Code, then sign in once in a terminal.",
+                        action: nil
+                    ) {}
+                }
+            }
+
+            Section {
+                LabeledContent("Dictation shortcut") {
+                    ShortcutRecorder(
+                        keyCode: $engine.config.hotkeyKeyCode,
+                        modifiers: $engine.config.hotkeyModifiers)
+                }
+                Toggle(
+                    "Use the fn (Globe) key on its own",
+                    isOn: Binding(
+                        get: { engine.config.hotkeyKeyCode == Hotkey.fnKeyCode },
+                        set: { on in
+                            engine.config.hotkeyKeyCode = on ? Hotkey.fnKeyCode : 49
+                            engine.config.hotkeyModifiers = on ? 0 : 2048
+                        }))
+                if engine.config.hotkeyKeyCode == Hotkey.fnKeyCode {
+                    HStack {
+                        Text("Set “Press 🌐 key to” to “Do Nothing” so macOS doesn’t also react.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Keyboard Settings…") { system.openKeyboardSettings() }
+                            .controlSize(.small)
+                    }
+                }
+            } footer: {
+                Text("Hold the shortcut while you speak; let go to paste.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Paste into the active app", isOn: $engine.config.autoPaste)
+                Toggle("Restore the clipboard after pasting", isOn: $engine.config.restoreClipboard)
+                    .disabled(!engine.config.autoPaste)
+                Toggle("Play sounds", isOn: $engine.config.sounds)
+                Toggle("Show the listening indicator", isOn: $engine.config.showIndicator)
+                Toggle(
+                    "Open at login",
+                    isOn: Binding(get: { system.openAtLogin }, set: { system.setOpenAtLogin($0) }))
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { system.refresh() }
+    }
+}
+
+private struct SetupRow: View {
+    var title: String
+    var ok: Bool
+    var detail: String
+    var action: String?
+    var perform: () -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(ok ? .green : .orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if !ok { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if !ok, let action { Button(action, action: perform) }
+        }
+    }
+}
+
+// MARK: Speech
+
+private struct SpeechSettings: View {
+    @State private var engine = Engine.shared
+
+    var body: some View {
+        Form {
+            Section("Model") {
+                ForEach(engine.models) { model in
+                    ModelRow(model: model)
+                }
+            }
+
+            Section {
+                Picker("Language", selection: $engine.config.language) {
+                    ForEach(Languages.common, id: \.code) { Text($0.name).tag($0.code) }
+                }
+                if engine.config.language != "en", engine.config.model.hasSuffix(".en.bin") {
+                    Label("This model only understands English.", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                Picker("Microphone", selection: $engine.config.inputDevice) {
+                    Text("System Default").tag("")
+                    ForEach(engine.inputDevices, id: \.self) { Text($0).tag($0) }
+                }
+            }
+
+            Section {
+                TextField(
+                    "Vocabulary", text: $engine.config.vocabulary,
+                    prompt: Text("Names and terms, e.g. Murmur, Kubernetes, Acoustic"), axis: .vertical
+                )
+                .lineLimit(2...4)
+                .labelsHidden()
+            } header: {
+                Text("Vocabulary")
+            } footer: {
+                Text("Words the transcriber should expect. Helps with names, products and jargon.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            engine.reloadModels()
+            engine.reloadInputDevices()
+        }
+    }
+}
+
+private struct ModelRow: View {
+    var model: ModelInfo
+    @State private var engine = Engine.shared
+
+    private var selected: Bool { engine.config.model == model.path }
+
+    var body: some View {
+        HStack {
+            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                .foregroundStyle(selected ? Color.accentColor : .secondary)
+                .onTapGesture { if model.installed { engine.config.model = model.path } }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.name).fontWeight(selected ? .semibold : .regular)
+                Text(model.description).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let progress = engine.downloads[model.name] {
+                if let f = progress.fraction {
+                    ProgressView(value: f).frame(width: 90)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            } else if model.installed {
+                if !selected {
+                    Button("Use") { engine.config.model = model.path }
+                }
+            } else {
+                Button("Download") { engine.download(model) }
+            }
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+// MARK: Cleanup
+
+private struct CleanupSettings: View {
+    @State private var engine = Engine.shared
+    @State private var system = SystemStatus.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Clean up dictations with Claude", isOn: $engine.config.cleanup)
+                Picker("Model", selection: $engine.config.claudeModel) {
+                    Text("Haiku (fastest)").tag("haiku")
+                    Text("Sonnet").tag("sonnet")
+                    Text("Opus").tag("opus")
+                }
+                .disabled(!engine.config.cleanup)
+                Stepper(
+                    "Give up after \(engine.config.claudeTimeoutSecs) seconds",
+                    value: $engine.config.claudeTimeoutSecs, in: 3...60)
+                .disabled(!engine.config.cleanup)
+            } footer: {
+                Text(
+                    "Removes filler words and false starts, fixes punctuation and applies spoken formatting. "
+                        + "Runs `claude -p` with your Claude Code login; transcripts are sent to Anthropic. "
+                        + "If Claude is slow or fails, the raw transcript is pasted.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                TextField(
+                    "Instructions", text: $engine.config.cleanupInstructions,
+                    prompt: Text("e.g. Use British spelling. Write numbers as digits."), axis: .vertical
+                )
+                .lineLimit(3...6)
+                .labelsHidden()
+                .disabled(!engine.config.cleanup)
+            } header: {
+                Text("Your style")
+            }
+
+            if system.claudePath == nil {
+                Label(
+                    "The claude command was not found. Install Claude Code to use cleanup.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .foregroundStyle(.orange)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: History
+
+private struct HistorySettings: View {
+    @State private var engine = Engine.shared
+    @State private var confirmClear = false
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Keep", selection: $engine.config.historyLimit) {
+                    Text("Nothing").tag(0)
+                    Text("Last 100 dictations").tag(100)
+                    Text("Last 500 dictations").tag(500)
+                    Text("Last 5,000 dictations").tag(5000)
+                }
+                LabeledContent("Saved") { Text("\(engine.history.count) dictations") }
+            } footer: {
+                Text("History is stored only on this Mac.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                HStack {
+                    Button("Show History…") { Windows.history() }
+                    Button("Clear History…", role: .destructive) { confirmClear = true }
+                        .disabled(engine.history.isEmpty)
+                    Spacer()
+                    Button("Open Data Folder") { NSWorkspace.shared.open(engine.dataDirectory) }
+                    Button("Open Log") { NSWorkspace.shared.open(engine.logFile) }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .confirmationDialog("Delete all dictations?", isPresented: $confirmClear) {
+            Button("Delete All", role: .destructive) { engine.clearHistory() }
+        } message: {
+            Text("This can’t be undone.")
+        }
+    }
+}
+
+// MARK: Shortcut recorder
+
+/// A button that shows the shortcut; click it, then press the new combination.
+struct ShortcutRecorder: View {
+    @Binding var keyCode: UInt32
+    @Binding var modifiers: UInt32
+    @State private var recording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        Button(recording ? "Press a shortcut…" : Shortcut.display(keyCode: keyCode, modifiers: modifiers)) {
+            recording ? stop() : start()
+        }
+        .frame(minWidth: 120)
+        .onDisappear(perform: stop)
+    }
+
+    private func start() {
+        recording = true
+        // Stop the global shortcut from swallowing the keys we want to see.
+        NotificationCenter.default.post(name: .suspendHotkey, object: true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 {  // Escape: keep the old shortcut
+                stop()
+                return nil
+            }
+            let mods = Shortcut.carbonModifiers(event.modifierFlags)
+            // Plain keys would stop working for typing; require a modifier
+            // unless it is a function key.
+            guard mods != 0 || Shortcut.isFunctionKey(event.keyCode) else {
+                NSSound.beep()
+                return nil
+            }
+            keyCode = UInt32(event.keyCode)
+            modifiers = mods
+            stop()
+            return nil
+        }
+    }
+
+    private func stop() {
+        guard recording else { return }
+        recording = false
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        NotificationCenter.default.post(name: .suspendHotkey, object: false)
+    }
+}

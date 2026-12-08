@@ -1,0 +1,26 @@
+[package]
+name = "murmur-core"
+version = "0.2.0"
+edition = "2024"
+description = "Murmur's engine: microphone capture, whisper.cpp transcription, Claude cleanup, paste, history."
+
+[lib]
+name = "murmur_core"
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "murmur-cli"
+path = "src/bin_cli.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+arboard = "3.7.0"
+clap = { version = "4.6.10", features = ["derive"] }
+cpal = "0.18.2"
+dirs = "7.0.0"
+enigo = "0.6.1"
+hound = "3.5.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+toml = "1.2.3"
+whisper-rs = { version = "0.16.0", features = ["metal"] }

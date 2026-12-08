@@ -1,0 +1,4 @@
+module CMurmur [system] {
+    header "murmur.h"
+    export *
+}
