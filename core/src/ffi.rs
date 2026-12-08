@@ -88,6 +88,18 @@ pub extern "C" fn murmur_get_config() -> *mut c_char {
     }
 }
 
+/// Applies the app's JSON onto `current`: keys present replace, absent keys keep their value.
+/// Without this, a field the app does not know about would reset to its default on every save.
+fn overlay_config(current: &Config, incoming: &str) -> Result<Config, serde_json::Error> {
+    let patch: serde_json::Value = serde_json::from_str(incoming)?;
+    let mut merged = serde_json::to_value(current)?;
+    match (merged.as_object_mut(), patch) {
+        (Some(base), serde_json::Value::Object(over)) => base.extend(over),
+        _ => return Err(serde::de::Error::custom("expected a JSON object")),
+    }
+    serde_json::from_value(merged)
+}
+
 /// Saves settings given as JSON. Returns null on success, or an error message.
 ///
 /// # Safety
@@ -95,12 +107,12 @@ pub extern "C" fn murmur_get_config() -> *mut c_char {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn murmur_set_config(config_json: *const c_char) -> *mut c_char {
     let text = unsafe { arg(config_json) };
-    let cfg: Config = match serde_json::from_str(&text) {
-        Ok(c) => c,
-        Err(e) => return out(format!("invalid settings: {e}")),
-    };
     let Some(e) = engine() else {
         return out("engine not started");
+    };
+    let cfg = match overlay_config(&e.config(), &text) {
+        Ok(c) => c,
+        Err(err) => return out(format!("invalid settings: {err}")),
     };
     match e.set_config(cfg) {
         Ok(()) => std::ptr::null_mut(),
@@ -205,5 +217,45 @@ pub unsafe extern "C" fn murmur_log(message: *const c_char) {
 pub unsafe extern "C" fn murmur_free_string(s: *mut c_char) {
     if !s.is_null() {
         drop(unsafe { CString::from_raw(s) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn current() -> Config {
+        Config {
+            language: "de".into(),
+            vocabulary: "Murmur".into(),
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn partial_json_keeps_other_fields() {
+        let cfg = overlay_config(&current(), r#"{"sounds": false}"#).unwrap();
+        assert!(!cfg.sounds);
+        assert_eq!(cfg.language, "de");
+        assert_eq!(cfg.vocabulary, "Murmur");
+    }
+
+    #[test]
+    fn full_json_replaces() {
+        let incoming = Config {
+            language: "fr".into(),
+            ..Config::default()
+        };
+        let text = serde_json::to_string(&incoming).unwrap();
+        let cfg = overlay_config(&current(), &text).unwrap();
+        assert_eq!(cfg.language, "fr");
+        assert_eq!(cfg.vocabulary, incoming.vocabulary);
+    }
+
+    #[test]
+    fn invalid_types_are_errors() {
+        assert!(overlay_config(&current(), r#"{"sounds": "yes"}"#).is_err());
+        assert!(overlay_config(&current(), "[1]").is_err());
+        assert!(overlay_config(&current(), "not json").is_err());
     }
 }

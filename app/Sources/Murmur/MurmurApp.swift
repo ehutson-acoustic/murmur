@@ -92,17 +92,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 let suspend = note.object as? Bool ?? false
                 self.hotkeySuspended = suspend
-                if suspend { self.hotkey.unregister() } else { self.registerHotkey(Engine.shared.config) }
+                if suspend {
+                    self.cancelIfRecording()
+                    self.hotkey.unregister()
+                } else { self.registerHotkey(Engine.shared.config) }
             }
         }
     }
 
     private func registerHotkey(_ cfg: Config) {
         guard !hotkeySuspended else { return }
+        cancelIfRecording()
         if !hotkey.register(keyCode: cfg.hotkeyKeyCode, modifiers: cfg.hotkeyModifiers) {
             let name = Shortcut.display(keyCode: cfg.hotkeyKeyCode, modifiers: cfg.hotkeyModifiers)
             Notifier.show("\(name) is used by another app. Choose another shortcut in Settings.")
         }
+    }
+
+    /// Unregistering the hotkey mid-recording would swallow the release event and leave the mic open.
+    private func cancelIfRecording() {
+        if Engine.shared.state == .recording { Engine.shared.cancelRecording() }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        Engine.shared.flushPendingSave()
     }
 
     private func stateChanged(from old: EngineState, to new: EngineState) {

@@ -225,7 +225,15 @@ final class Engine {
         }
     }
 
+    /// Writes a save that is still waiting out its delay (called on quit); no-op otherwise.
+    func flushPendingSave() {
+        guard saveTask != nil else { return }
+        saveNow()
+    }
+
     func saveNow() {
+        saveTask?.cancel()
+        saveTask = nil
         guard let data = try? encoder.encode(config), let json = String(data: data, encoding: .utf8)
         else { return }
         if let error = take(murmur_set_config(json)) {
@@ -278,8 +286,12 @@ final class Engine {
 
     /// Pastes text into the app that has focus.
     func paste(_ text: String) {
-        if let error = take(murmur_paste_text(text)) {
-            Notifier.show("Could not paste: \(error)")
+        // The Rust side sleeps ~440 ms around the keystroke; keep that off the main thread.
+        Task.detached {
+            let error = take(murmur_paste_text(text))
+            if let error {
+                await MainActor.run { Notifier.show("Could not paste: \(error)") }
+            }
         }
     }
 
