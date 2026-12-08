@@ -308,9 +308,19 @@ impl Engine {
             (raw.clone(), false)
         };
 
+        // A failed paste must not lose the dictation: keep it on the clipboard and
+        // still record it in the history.
         let pasted = if cfg.auto_paste {
-            paste::paste(&text, cfg.restore_clipboard)?;
-            true
+            match paste::paste(&text, cfg.restore_clipboard) {
+                Ok(()) => true,
+                Err(e) => {
+                    if let Err(e) = paste::copy(&text) {
+                        log!("copy failed: {e:#}");
+                    }
+                    self.notice(format!("Could not paste, copied instead: {e:#}"));
+                    false
+                }
+            }
         } else {
             paste::copy(&text)?;
             false

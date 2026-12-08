@@ -58,6 +58,17 @@ final class SystemStatus {
     }
 
     func requestAccessibility() {
+        // Not trusted, yet System Settings may still show Murmur switched on: that
+        // entry was granted to an earlier build whose signature no longer matches.
+        // Toggling it does not refresh the stored signature, so clear it and let the
+        // prompt below add the current build afresh.
+        if !AXIsProcessTrusted(), let id = Bundle.main.bundleIdentifier {
+            let reset = Process()
+            reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+            reset.arguments = ["reset", "Accessibility", id]
+            try? reset.run()
+            reset.waitUntilExit()
+        }
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         if !AXIsProcessTrustedWithOptions([key: true] as CFDictionary) {
             open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
