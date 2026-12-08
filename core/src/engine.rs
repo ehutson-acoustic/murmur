@@ -429,7 +429,7 @@ impl Engine {
 
         // Rules go first so Claude sees the right spellings, and again afterwards in
         // case it rephrased. `raw` stays what whisper heard, for the history.
-        let prepared = replace::apply(&cfg.replacements, &raw).into_owned();
+        let prepared = replace::apply_before_cleanup(&cfg.replacements, &raw).into_owned();
         let (text, cleaned) = if cleanup::wanted(&prepared, &cfg) {
             self.emit_progress(State::Cleaning);
             let t = Instant::now();
@@ -606,7 +606,7 @@ impl Engine {
             let cfg = me.config().for_app(&entry.app);
             let t = Instant::now();
             // Same replacement passes as a live dictation.
-            let prepared = replace::apply(&cfg.replacements, &entry.raw);
+            let prepared = replace::apply_before_cleanup(&cfg.replacements, &entry.raw);
             let updated = match cleanup::clean(&prepared, &cfg, None) {
                 Ok(text) => {
                     let text = replace::apply(&cfg.replacements, &text).into_owned();

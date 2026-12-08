@@ -104,6 +104,21 @@ fn compile(rules: &[Replacement]) -> Vec<Rule> {
 
 /// Applies the rules to `text`. Returns the text unchanged (borrowed) when no rule
 /// is usable or none matches.
+/// The pass that runs before cleanup: spelling corrections only. A multi-line
+/// replacement is a snippet (a signature, a template); Claude would tidy or reflow
+/// it, so it waits for the pass after cleanup, where it is inserted untouched.
+pub fn apply_before_cleanup<'a>(rules: &[Replacement], text: &'a str) -> Cow<'a, str> {
+    if rules.iter().all(|r| !r.to.contains('\n')) {
+        return apply(rules, text);
+    }
+    let corrections: Vec<Replacement> = rules
+        .iter()
+        .filter(|r| !r.to.contains('\n'))
+        .cloned()
+        .collect();
+    Cow::Owned(apply(&corrections, text).into_owned())
+}
+
 pub fn apply<'a>(rules: &[Replacement], text: &'a str) -> Cow<'a, str> {
     let rules = compile(rules);
     if rules.is_empty() {
@@ -380,5 +395,22 @@ mod tests {
         let rules = [r("a", "b")];
         assert_eq!(run(&rules, ""), "");
         assert_eq!(run(&rules, "A"), "b");
+    }
+
+    #[test]
+    fn snippets_wait_until_after_cleanup() {
+        let rules = [
+            Replacement {
+                from: "jira".into(),
+                to: "Jira".into(),
+            },
+            Replacement {
+                from: "insert signature".into(),
+                to: "Best,\nEric".into(),
+            },
+        ];
+        let before = apply_before_cleanup(&rules, "open jira then insert signature");
+        assert_eq!(before, "open Jira then insert signature");
+        assert_eq!(apply(&rules, &before), "open Jira then Best,\nEric");
     }
 }

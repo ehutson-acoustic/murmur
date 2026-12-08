@@ -116,7 +116,7 @@ fn main() -> Result<()> {
                     });
                 }
             }
-            let prepared = replace::apply(&rules, &raw);
+            let prepared = replace::apply_before_cleanup(&rules, &raw);
             if prepared != raw {
                 println!("fixed: {prepared}");
             }
