@@ -4,6 +4,17 @@ import Foundation
 import Observation
 
 /// Settings, mirrored from the Rust engine's `Config` (JSON, snake_case keys).
+struct Replacement: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var from: String
+    var to: String
+
+    // `id` only identifies rows in the list; it is not part of the saved config.
+    private enum CodingKeys: String, CodingKey { case from, to }
+
+    static func == (a: Replacement, b: Replacement) -> Bool { a.from == b.from && a.to == b.to }
+}
+
 struct Config: Codable, Equatable {
     var model: String
     var hotkeyKeyCode: UInt32
@@ -16,6 +27,7 @@ struct Config: Codable, Equatable {
     var claudeTimeoutSecs: UInt64
     var cleanupPrompt: String
     var cleanupInstructions: String
+    var replacements: [Replacement]
     var autoPaste: Bool
     var restoreClipboard: Bool
     var sounds: Bool
@@ -123,7 +135,7 @@ final class Engine {
         config = Config(
             model: "", hotkeyKeyCode: 49, hotkeyModifiers: 2048, inputDevice: "", language: "en",
             vocabulary: "", cleanup: true, claudeModel: "haiku", claudeTimeoutSecs: 15,
-            cleanupPrompt: "", cleanupInstructions: "", autoPaste: true, restoreClipboard: true, sounds: true,
+            cleanupPrompt: "", cleanupInstructions: "", replacements: [], autoPaste: true, restoreClipboard: true, sounds: true,
             showIndicator: true, historyLimit: 500, handsFree: false)
     }
 

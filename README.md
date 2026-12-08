@@ -50,10 +50,11 @@ On first launch, Settings opens with a setup checklist:
 - The menu-bar icon is red while recording and orange while working.
 - The **menu** has: Paste Last Dictation, Paste Original Transcript (the raw whisper text of the last dictation, when cleanup changed it), Clean Up Last Dictation Again (re-runs Claude cleanup with the current settings and copies the result instead of pasting), Recent Dictations (choose one to copy it), History…, quick toggles for cleanup, auto-paste, language and microphone, Settings…, and Quit.
 - The **History** window lets you search every dictation, compare it with the original transcript, copy or delete entries, and Clean Up Again (the updated text replaces the entry and is copied, not pasted).
-- **Settings** has four tabs:
+- **Settings** has five tabs:
   - **General:** shortcut, fn key, hands-free, paste options, sounds, indicator, Open at Login.
   - **Speech:** model download and choice, language, microphone, vocabulary.
   - **Cleanup:** on/off, Claude model, timeout, your own style instructions, and an optional custom system prompt that replaces the built-in one.
+  - **Replacements:** exact rules ("when I say" → "write") for spellings and snippets. Matching is case-insensitive, whole-word, longest first; the text is inserted literally (multi-line is fine). Rules run on the transcript before cleanup and again on the result, so they hold even if Claude rephrases; a match that already reads as the replacement is left alone. Punctuation next to a match is kept, except that one trailing `. , ; : ! ?` is dropped after a multi-line snippet (or one ending in `. ! ?`). History keeps what whisper heard in `raw`. Stored as `[[replacements]]` tables with `from` and `to` in `config.toml`.
   - **History:** how many dictations to keep, the data folder, the log.
 
 ## Files

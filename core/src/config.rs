@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::replace::Replacement;
+
 pub const DEFAULT_MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
 
 /// Settings, stored as TOML in the data folder. The app edits them through
@@ -32,6 +34,8 @@ pub struct Config {
     pub cleanup_prompt: String,
     /// Extra instructions appended to the cleanup prompt (style, formatting).
     pub cleanup_instructions: String,
+    /// Exact corrections and snippets applied before and after cleanup.
+    pub replacements: Vec<Replacement>,
     /// Paste into the focused app; when off, the text is only copied.
     pub auto_paste: bool,
     /// Put the previous clipboard contents back after pasting.
@@ -61,6 +65,7 @@ impl Default for Config {
             claude_timeout_secs: 15,
             cleanup_prompt: String::new(),
             cleanup_instructions: String::new(),
+            replacements: Vec::new(),
             auto_paste: true,
             restore_clipboard: true,
             sounds: true,
@@ -141,6 +146,16 @@ mod tests {
             claude_timeout_secs: 30,
             cleanup_prompt: "Be brief.".into(),
             cleanup_instructions: "No emoji.".into(),
+            replacements: vec![
+                Replacement {
+                    from: "jira".into(),
+                    to: "Jira".into(),
+                },
+                Replacement {
+                    from: "insert signature".into(),
+                    to: "Best,\nEric \"E\" H\\".into(),
+                },
+            ],
             auto_paste: false,
             restore_clipboard: false,
             sounds: false,
@@ -185,6 +200,40 @@ mod tests {
         let cfg: Config = serde_json::from_str("{\"history_limit\": 3}").unwrap();
         assert_eq!(cfg.history_limit, 3);
         assert_eq!(cfg.language, "en");
+    }
+
+    #[test]
+    fn replacements_round_trip_as_toml_array_of_tables() {
+        let path = temp_path("replacements");
+        let cfg = custom();
+        cfg.save_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[replacements]]"), "{text}");
+        assert_eq!(
+            Config::load_from(&path).unwrap().replacements,
+            cfg.replacements
+        );
+    }
+
+    #[test]
+    fn older_config_without_replacements_loads() {
+        let path = temp_path("older");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "language = \"fr\"\nsounds = false\n").unwrap();
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(cfg.replacements.is_empty());
+        assert_eq!(cfg.language, "fr");
+    }
+
+    #[test]
+    fn replacement_with_missing_field_takes_default() {
+        let cfg: Config =
+            toml::from_str("[[replacements]]\nfrom = \"a\"\n[[replacements]]\nto = \"b\"").unwrap();
+        assert_eq!(cfg.replacements.len(), 2);
+        assert_eq!(cfg.replacements[0].to, "");
+        let cfg: Config =
+            serde_json::from_str("{\"replacements\": [{\"from\": \"x\", \"to\": \"y\"}]}").unwrap();
+        assert_eq!(cfg.replacements[0].to, "y");
     }
 
     #[test]

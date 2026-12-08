@@ -14,7 +14,7 @@ use crate::audio::{self, Recording, WHISPER_RATE};
 use crate::config::Config;
 use crate::history::{Entry, History};
 use crate::stt::Transcriber;
-use crate::{cleanup, log, models, paste};
+use crate::{cleanup, log, models, paste, replace};
 
 /// Recordings shorter than this are treated as an accidental tap.
 const MIN_RECORDING_SECS: f32 = 0.3;
@@ -369,22 +369,26 @@ impl Engine {
             return Ok(());
         }
 
+        // Rules go first so Claude sees the right spellings, and again afterwards in
+        // case it rephrased. `raw` stays what whisper heard, for the history.
+        let prepared = replace::apply(&cfg.replacements, &raw).into_owned();
         let (text, cleaned) = if cfg.cleanup {
             self.emit_progress(State::Cleaning);
             let t = Instant::now();
-            match cleanup::clean(&raw, &cfg) {
+            match cleanup::clean(&prepared, &cfg) {
                 Ok(c) => {
                     log!("claude: {:.2}s", t.elapsed().as_secs_f32());
                     (c, true)
                 }
                 Err(e) => {
                     log!("cleanup skipped: {e:#}");
-                    (raw.clone(), false)
+                    (prepared.clone(), false)
                 }
             }
         } else {
-            (raw.clone(), false)
+            (prepared.clone(), false)
         };
+        let text = replace::apply(&cfg.replacements, &text).into_owned();
 
         // A failed paste must not lose the dictation: keep it on the clipboard and
         // still record it in the history.
@@ -443,8 +447,11 @@ impl Engine {
         std::thread::spawn(move || {
             let cfg = me.config();
             let t = Instant::now();
-            let updated = match cleanup::clean(&entry.raw, &cfg) {
+            // Same replacement passes as a live dictation.
+            let prepared = replace::apply(&cfg.replacements, &entry.raw);
+            let updated = match cleanup::clean(&prepared, &cfg) {
                 Ok(text) => {
+                    let text = replace::apply(&cfg.replacements, &text).into_owned();
                     log!("re-clean: claude {:.2}s", t.elapsed().as_secs_f32());
                     me.store_recleaned(id, text)
                 }

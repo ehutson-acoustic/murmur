@@ -7,7 +7,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use murmur_core::config::{self, Config};
-use murmur_core::{audio, cleanup, models, stt};
+use murmur_core::{audio, cleanup, models, replace, stt};
 
 #[derive(Parser)]
 #[command(version, about = "Murmur's engine from the command line")]
@@ -49,12 +49,30 @@ fn main() -> Result<()> {
                 t.elapsed().as_secs_f32()
             );
             println!("raw:   {raw}");
+            // MURMUR_TEST_REPLACEMENTS="from=to;from=to" adds rules for a test run
+            // without editing the config file.
+            let mut rules = cfg.replacements.clone();
+            for pair in std::env::var("MURMUR_TEST_REPLACEMENTS")
+                .unwrap_or_default()
+                .split(';')
+            {
+                if let Some((from, to)) = pair.split_once('=') {
+                    rules.push(replace::Replacement {
+                        from: from.into(),
+                        to: to.replace("\\n", "\n"),
+                    });
+                }
+            }
+            let prepared = replace::apply(&rules, &raw);
+            if prepared != raw {
+                println!("fixed: {prepared}");
+            }
             if !no_cleanup && cfg.cleanup && !raw.is_empty() {
                 let t = Instant::now();
-                match cleanup::clean(&raw, &cfg) {
+                match cleanup::clean(&prepared, &cfg) {
                     Ok(c) => {
                         eprintln!("claude: {:.2}s", t.elapsed().as_secs_f32());
-                        println!("clean: {c}");
+                        println!("clean: {}", replace::apply(&rules, &c));
                     }
                     Err(e) => eprintln!("cleanup failed: {e:#}"),
                 }

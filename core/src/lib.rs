@@ -14,4 +14,5 @@ pub mod ffi;
 pub mod history;
 pub mod models;
 pub mod paste;
+pub mod replace;
 pub mod stt;

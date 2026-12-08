@@ -10,6 +10,8 @@ struct SettingsView: View {
                 .tabItem { Label("Speech", systemImage: "waveform") }
             CleanupSettings()
                 .tabItem { Label("Cleanup", systemImage: "sparkles") }
+            ReplacementSettings()
+                .tabItem { Label("Replacements", systemImage: "arrow.left.arrow.right") }
             HistorySettings()
                 .tabItem { Label("History", systemImage: "clock") }
         }
@@ -274,6 +276,51 @@ private struct CleanupSettings: View {
                     systemImage: "exclamationmark.triangle"
                 )
                 .foregroundStyle(.orange)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+// MARK: Replacements
+
+private struct ReplacementSettings: View {
+    @State private var engine = Engine.shared
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach($engine.config.replacements) { $rule in
+                    HStack(alignment: .top) {
+                        TextField("When I say", text: $rule.from, prompt: Text("When I say"))
+                            .labelsHidden()
+                            .frame(maxWidth: 190)
+                        Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                            .padding(.top, 4)
+                        TextField("Write", text: $rule.to, prompt: Text("Write"), axis: .vertical)
+                            .lineLimit(1...6)
+                            .labelsHidden()
+                        Button {
+                            engine.config.replacements.removeAll { $0.id == rule.id }
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Delete this rule")
+                        .padding(.top, 3)
+                    }
+                }
+                Button("Add Replacement", systemImage: "plus") {
+                    engine.config.replacements.append(Replacement(from: "", to: ""))
+                }
+            } footer: {
+                Text(
+                    "Exact, case-insensitive whole-word replacements, applied before and after cleanup: "
+                        + "fix spellings (“acoustic connect” → “Acoustic Connect”) or expand snippets "
+                        + "(“insert signature” → a multi-line block). Press Return in the Write field "
+                        + "for a new line. The longest match wins. A trailing . , ; : ! ? after a "
+                        + "multi-line snippet is dropped.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
