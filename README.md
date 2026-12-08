@@ -51,7 +51,7 @@ On first launch, Settings opens with a setup checklist:
 - **Settings** has four tabs:
   - **General:** shortcut, fn key, paste options, sounds, indicator, Open at Login.
   - **Speech:** model download and choice, language, microphone, vocabulary.
-  - **Cleanup:** on/off, Claude model, timeout, your own style instructions.
+  - **Cleanup:** on/off, Claude model, timeout, your own style instructions, and an optional custom system prompt that replaces the built-in one.
   - **History:** how many dictations to keep, the data folder, the log.
 
 ## Files

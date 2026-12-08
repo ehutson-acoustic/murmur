@@ -203,6 +203,13 @@ private struct CleanupSettings: View {
     @State private var engine = Engine.shared
     @State private var system = SystemStatus.shared
 
+    /// On starts from the built-in prompt so there is something to edit; off clears the override.
+    private var customPrompt: Binding<Bool> {
+        Binding(
+            get: { !engine.config.cleanupPrompt.isEmpty },
+            set: { on in engine.config.cleanupPrompt = on ? engine.defaultCleanupPrompt : "" })
+    }
+
     var body: some View {
         Form {
             Section {
@@ -236,6 +243,25 @@ private struct CleanupSettings: View {
             } header: {
                 Text("Your style")
             }
+
+            Section {
+                Toggle("Use a custom prompt", isOn: customPrompt)
+                if !engine.config.cleanupPrompt.isEmpty {
+                    TextEditor(text: $engine.config.cleanupPrompt)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 180)
+                    Button("Reset to Built-in Prompt") { engine.config.cleanupPrompt = "" }
+                }
+            } header: {
+                Text("System prompt")
+            } footer: {
+                Text(
+                    "Replaces the built-in instructions Claude follows. The transcript arrives in "
+                        + "<transcript> tags; tell Claude to reply with the cleaned text only. "
+                        + "Your style is still added after this prompt. Clear it to go back to the built-in one.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .disabled(!engine.config.cleanup)
 
             if system.claudePath == nil {
                 Label(

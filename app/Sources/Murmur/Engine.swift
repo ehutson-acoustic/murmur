@@ -14,6 +14,7 @@ struct Config: Codable, Equatable {
     var cleanup: Bool
     var claudeModel: String
     var claudeTimeoutSecs: UInt64
+    var cleanupPrompt: String
     var cleanupInstructions: String
     var autoPaste: Bool
     var restoreClipboard: Bool
@@ -118,7 +119,7 @@ final class Engine {
         config = Config(
             model: "", hotkeyKeyCode: 49, hotkeyModifiers: 2048, inputDevice: "", language: "en",
             vocabulary: "", cleanup: true, claudeModel: "haiku", claudeTimeoutSecs: 15,
-            cleanupInstructions: "", autoPaste: true, restoreClipboard: true, sounds: true,
+            cleanupPrompt: "", cleanupInstructions: "", autoPaste: true, restoreClipboard: true, sounds: true,
             showIndicator: true, historyLimit: 500)
     }
 
@@ -286,6 +287,9 @@ final class Engine {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
+
+    /// The built-in cleanup system prompt, used while `config.cleanupPrompt` is empty.
+    var defaultCleanupPrompt: String { take(murmur_default_cleanup_prompt()) ?? "" }
 
     var dataDirectory: URL {
         URL(fileURLWithPath: take(murmur_data_dir()) ?? NSHomeDirectory())

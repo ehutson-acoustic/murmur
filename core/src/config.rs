@@ -28,6 +28,8 @@ pub struct Config {
     pub claude_model: String,
     /// Give up on cleanup after this long and use the raw transcript.
     pub claude_timeout_secs: u64,
+    /// Replaces the built-in cleanup system prompt; empty uses the built-in one.
+    pub cleanup_prompt: String,
     /// Extra instructions appended to the cleanup prompt (style, formatting).
     pub cleanup_instructions: String,
     /// Paste into the focused app; when off, the text is only copied.
@@ -54,6 +56,7 @@ impl Default for Config {
             cleanup: true,
             claude_model: "haiku".into(),
             claude_timeout_secs: 15,
+            cleanup_prompt: String::new(),
             cleanup_instructions: String::new(),
             auto_paste: true,
             restore_clipboard: true,

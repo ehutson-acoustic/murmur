@@ -15,6 +15,7 @@ void murmur_cancel_recording(void);
 
 char *murmur_get_config(void);
 char *murmur_set_config(const char *config_json);   // NULL on success
+char *murmur_default_cleanup_prompt(void);
 
 char *murmur_history(uint32_t limit);                // JSON array, newest first
 void murmur_delete_history(uint64_t id);

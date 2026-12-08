@@ -173,6 +173,12 @@ pub unsafe extern "C" fn murmur_paste_text(text: *const c_char) -> *mut c_char {
     }
 }
 
+/// The built-in cleanup system prompt, used when no override is set.
+#[unsafe(no_mangle)]
+pub extern "C" fn murmur_default_cleanup_prompt() -> *mut c_char {
+    out(crate::cleanup::DEFAULT_SYSTEM_PROMPT)
+}
+
 /// Folder holding the config, history, log and models.
 #[unsafe(no_mangle)]
 pub extern "C" fn murmur_data_dir() -> *mut c_char {
