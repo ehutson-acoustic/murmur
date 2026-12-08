@@ -63,6 +63,7 @@ private struct GeneralSettings: View {
                             engine.config.hotkeyKeyCode = on ? Hotkey.fnKeyCode : 49
                             engine.config.hotkeyModifiers = on ? 0 : 2048
                         }))
+                Toggle("Hands-free: tap to start, tap to stop", isOn: $engine.config.handsFree)
                 if engine.config.hotkeyKeyCode == Hotkey.fnKeyCode {
                     HStack {
                         Text("Set “Press 🌐 key to” to “Do Nothing” so macOS doesn’t also react.")
@@ -73,8 +74,12 @@ private struct GeneralSettings: View {
                     }
                 }
             } footer: {
-                Text("Hold the shortcut while you speak; let go to paste.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(
+                    engine.config.handsFree
+                        ? "Tap the shortcut to start, tap again to paste. Holding it still works as hold-to-talk. Esc cancels."
+                        : "Hold the shortcut while you speak; let go to paste. Esc cancels."
+                )
+                .font(.caption).foregroundStyle(.secondary)
             }
 
             Section {

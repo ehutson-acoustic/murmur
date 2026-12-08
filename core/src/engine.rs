@@ -151,6 +151,14 @@ impl Engine {
         self.cfg.lock().unwrap().clone()
     }
 
+    /// Reports a processing step, unless a newer recording is in progress: the app
+    /// must keep showing (and keep Escape armed for) the recording.
+    fn emit_progress(&self, state: State) {
+        if self.recording.lock().unwrap().is_none() {
+            self.emit(Event::State { state });
+        }
+    }
+
     /// The state the app should show when nothing is happening.
     fn resting_state(&self) -> State {
         if self.loading.load(Ordering::SeqCst) > 0 {
@@ -343,9 +351,7 @@ impl Engine {
             .map(|(_, t)| t.clone())
             .ok_or_else(|| anyhow!("the speech model was unloaded"))?;
         let started = Instant::now();
-        self.emit(Event::State {
-            state: State::Transcribing,
-        });
+        self.emit_progress(State::Transcribing);
         let raw = transcriber.transcribe(samples, &cfg.language, &cfg.vocabulary)?;
         let audio_secs = samples.len() as f32 / WHISPER_RATE as f32;
         log!(
@@ -358,9 +364,7 @@ impl Engine {
         }
 
         let (text, cleaned) = if cfg.cleanup {
-            self.emit(Event::State {
-                state: State::Cleaning,
-            });
+            self.emit_progress(State::Cleaning);
             let t = Instant::now();
             match cleanup::clean(&raw, &cfg) {
                 Ok(c) => {

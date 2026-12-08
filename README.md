@@ -44,12 +44,14 @@ On first launch, Settings opens with a setup checklist:
 ## Use
 
 - Hold **⌥Space** (or fn, or your own shortcut), speak, and let go.
+- Press **Esc** while recording to cancel: nothing is transcribed or pasted. Esc is only intercepted while recording.
+- **Hands-free** (General tab, off by default): tap the shortcut (under 0.3 s) to start, tap again to stop and paste. Holding it still works as hold-to-talk. The pill says "tap <shortcut> to finish" while latched. Recordings stop on their own after 10 minutes.
 - A pill near the bottom of the screen shows a live level meter while you speak, then "Transcribing" and "Cleaning up".
 - The menu-bar icon is red while recording and orange while working.
 - The **menu** has: Paste Last Dictation, Recent Dictations (choose one to copy it), History…, quick toggles for cleanup, auto-paste, language and microphone, Settings…, and Quit.
 - The **History** window lets you search every dictation, compare it with the original transcript, and copy or delete entries.
 - **Settings** has four tabs:
-  - **General:** shortcut, fn key, paste options, sounds, indicator, Open at Login.
+  - **General:** shortcut, fn key, hands-free, paste options, sounds, indicator, Open at Login.
   - **Speech:** model download and choice, language, microphone, vocabulary.
   - **Cleanup:** on/off, Claude model, timeout, your own style instructions, and an optional custom system prompt that replaces the built-in one.
   - **History:** how many dictations to keep, the data folder, the log.

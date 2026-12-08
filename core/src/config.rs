@@ -42,6 +42,9 @@ pub struct Config {
     pub show_indicator: bool,
     /// Number of dictations kept in the history (0 = keep none).
     pub history_limit: usize,
+    /// Tap the shortcut to start and tap again to stop, instead of holding it.
+    /// Holding still works as hold-to-talk.
+    pub hands_free: bool,
 }
 
 impl Default for Config {
@@ -63,6 +66,7 @@ impl Default for Config {
             sounds: true,
             show_indicator: true,
             history_limit: 500,
+            hands_free: false,
         }
     }
 }
@@ -142,6 +146,7 @@ mod tests {
             sounds: false,
             show_indicator: false,
             history_limit: 7,
+            hands_free: true,
         }
     }
 

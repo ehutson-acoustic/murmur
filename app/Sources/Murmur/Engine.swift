@@ -21,6 +21,7 @@ struct Config: Codable, Equatable {
     var sounds: Bool
     var showIndicator: Bool
     var historyLimit: Int
+    var handsFree: Bool
 }
 
 struct Dictation: Codable, Identifiable, Hashable {
@@ -120,7 +121,7 @@ final class Engine {
             model: "", hotkeyKeyCode: 49, hotkeyModifiers: 2048, inputDevice: "", language: "en",
             vocabulary: "", cleanup: true, claudeModel: "haiku", claudeTimeoutSecs: 15,
             cleanupPrompt: "", cleanupInstructions: "", autoPaste: true, restoreClipboard: true, sounds: true,
-            showIndicator: true, historyLimit: 500)
+            showIndicator: true, historyLimit: 500, handsFree: false)
     }
 
     func start() {

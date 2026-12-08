@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotkey = Hotkey()
     private let indicator = IndicatorPanel()
     private var hotkeySuspended = false
+    private var trigger = ShortcutTrigger()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if isAlreadyRunning() {
@@ -70,11 +71,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         engine.onStateChange = { [weak self] old, new in self?.stateChanged(from: old, to: new) }
         engine.start()
 
-        hotkey.onPress = {
-            let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
-            Engine.shared.beginRecording(app: app)
+        hotkey.onPress = { [weak self] in
+            guard let self else { return }
+            let action = self.trigger.press(recording: Engine.shared.state == .recording)
+            self.perform(action)
         }
-        hotkey.onRelease = { Engine.shared.endRecording() }
+        hotkey.onRelease = { [weak self] in
+            guard let self else { return }
+            let action = self.trigger.release(handsFree: Engine.shared.config.handsFree)
+            self.perform(action)
+        }
+        hotkey.onCancel = { Engine.shared.cancelRecording() }
         registerHotkey(engine.config)
 
         let status = SystemStatus.shared
@@ -100,9 +107,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func perform(_ action: ShortcutTrigger.Action) {
+        switch action {
+        case .begin:
+            let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+            Engine.shared.beginRecording(app: app)
+        case .end:
+            Engine.shared.endRecording()
+        case .none:
+            break
+        }
+        IndicatorModel.shared.latched = trigger.latched
+    }
+
     private func registerHotkey(_ cfg: Config) {
         guard !hotkeySuspended else { return }
         cancelIfRecording()
+        IndicatorModel.shared.shortcut = Shortcut.display(
+            keyCode: cfg.hotkeyKeyCode, modifiers: cfg.hotkeyModifiers)
         if !hotkey.register(keyCode: cfg.hotkeyKeyCode, modifiers: cfg.hotkeyModifiers) {
             let name = Shortcut.display(keyCode: cfg.hotkeyKeyCode, modifiers: cfg.hotkeyModifiers)
             Notifier.show("\(name) is used by another app. Choose another shortcut in Settings.")
@@ -123,6 +145,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if cfg.sounds {
             if new == .recording { Sounds.play("Tink") }
             if old == .recording { Sounds.play("Pop") }
+        }
+        // Escape is only ours while recording.
+        if new == .recording { hotkey.armCancel() }
+        if old == .recording {
+            hotkey.disarmCancel()
+            trigger.recordingEnded()
+            IndicatorModel.shared.latched = false
         }
         switch new {
         case .recording, .transcribing, .cleaning:

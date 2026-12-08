@@ -1,17 +1,75 @@
 import AppKit
 import Carbon.HIToolbox
 
+/// Turns shortcut presses and releases into start/stop decisions. Pure (time and
+/// engine state come in as arguments) so the logic is easy to reason about.
+///
+/// Hold-to-talk: press begins, release ends. With hands-free on, a release within
+/// `tapWindow` of the press "latches": the recording continues, and the next press
+/// ends it (its release is swallowed). `latched` can go stale (cancelled with Esc,
+/// the engine refused to start, the 10 minute cap), so a press only trusts it while
+/// the engine is really recording.
+struct ShortcutTrigger {
+    enum Action { case none, begin, end }
+
+    static let tapWindow: TimeInterval = 0.3
+
+    private(set) var latched = false
+    private var pressedAt: Date?
+    private var swallowRelease = false
+
+    mutating func press(recording: Bool, now: Date = Date()) -> Action {
+        let wasLatched = latched
+        latched = false
+        pressedAt = now
+        // Stop even if hands-free was switched off meanwhile, so the mic never stays open.
+        if wasLatched && recording {
+            swallowRelease = true
+            return .end
+        }
+        swallowRelease = false
+        return .begin
+    }
+
+    mutating func release(handsFree: Bool, now: Date = Date()) -> Action {
+        if swallowRelease {
+            swallowRelease = false
+            return .none
+        }
+        let tapped = pressedAt.map { now.timeIntervalSince($0) < Self.tapWindow } ?? false
+        pressedAt = nil
+        if handsFree && tapped {
+            latched = true
+            return .none
+        }
+        return .end  // a no-op in the engine when nothing is recording
+    }
+
+    /// The engine left the recording state.
+    mutating func recordingEnded() { latched = false }
+}
+
 /// Hold-to-talk trigger. Either a regular shortcut (Carbon hot key, which reports
 /// both press and release) or the Fn/Globe key on its own (a flags-changed monitor,
 /// which needs Accessibility access).
+///
+/// It also owns a temporary Escape hot key that cancels a recording. A Carbon hot
+/// key swallows Escape (so the focused app does not also react to it) and needs no
+/// Accessibility access, unlike a global NSEvent monitor, which cannot swallow keys.
+/// It is registered only while recording (`armCancel`/`disarmCancel`).
 @MainActor
 final class Hotkey {
     nonisolated static let fnKeyCode: UInt32 = UInt32(kVK_Function)
+    private nonisolated static let signature = OSType(0x4D52_4D52)  // 'MRMR'
+    private nonisolated static let shortcutID: UInt32 = 1
+    private nonisolated static let cancelID: UInt32 = 2
 
     var onPress: () -> Void = {}
     var onRelease: () -> Void = {}
+    var onCancel: () -> Void = {}
 
     private var hotKeyRef: EventHotKeyRef?
+    private var cancelRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private var flagMonitors: [Any] = []
     private var fnDown = false
@@ -27,7 +85,7 @@ final class Hotkey {
             return true
         }
         installHandlerOnce()
-        let id = EventHotKeyID(signature: OSType(0x4D52_4D52), id: 1)  // 'MRMR'
+        let id = EventHotKeyID(signature: Self.signature, id: Self.shortcutID)
         let status = RegisterEventHotKey(
             keyCode, modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
         guard status == noErr else {
@@ -36,6 +94,22 @@ final class Hotkey {
         }
         registered = (keyCode, modifiers)
         return true
+    }
+
+    /// Start swallowing Escape; it calls `onCancel`. Harmless if already armed.
+    func armCancel() {
+        guard cancelRef == nil else { return }
+        installHandlerOnce()
+        let id = EventHotKeyID(signature: Self.signature, id: Self.cancelID)
+        var ref: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            UInt32(kVK_Escape), 0, id, GetApplicationEventTarget(), 0, &ref)
+        cancelRef = status == noErr ? ref : nil
+    }
+
+    func disarmCancel() {
+        if let ref = cancelRef { UnregisterEventHotKey(ref) }
+        cancelRef = nil
     }
 
     func unregister() {
@@ -61,9 +135,20 @@ final class Hotkey {
             { _, event, userData in
                 guard let event, let userData else { return noErr }
                 let me = Unmanaged<Hotkey>.fromOpaque(userData).takeUnretainedValue()
+                var id = EventHotKeyID()
+                let got = GetEventParameter(
+                    event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                    nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
+                guard got == noErr, id.signature == Hotkey.signature else {
+                    return OSStatus(eventNotHandledErr)
+                }
                 let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
                 MainActor.assumeIsolated {
-                    if pressed { me.onPress() } else { me.onRelease() }
+                    switch id.id {
+                    case Hotkey.shortcutID: if pressed { me.onPress() } else { me.onRelease() }
+                    case Hotkey.cancelID: if pressed { me.onCancel() }
+                    default: break
+                    }
                 }
                 return noErr
             }, 2, &types, selfPtr, &handlerRef)

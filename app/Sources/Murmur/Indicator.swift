@@ -20,7 +20,7 @@ final class IndicatorPanel {
 
     private func makePanel() -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 200, height: 44),
+            contentRect: NSRect(x: 0, y: 0, width: 380, height: 44),
             styleMask: [.nonactivatingPanel, .borderless],
             backing: .buffered, defer: true)
         panel.isFloatingPanel = true
@@ -46,8 +46,18 @@ final class IndicatorPanel {
     }
 }
 
+/// What the pill needs beyond the engine state.
+@MainActor @Observable
+final class IndicatorModel {
+    static let shared = IndicatorModel()
+    /// Hands-free recording is running and the next shortcut press ends it.
+    var latched = false
+    var shortcut = ""
+}
+
 private struct IndicatorView: View {
     @State private var engine = Engine.shared
+    @State private var model = IndicatorModel.shared
 
     var body: some View {
         HStack(spacing: 10) {
@@ -55,6 +65,11 @@ private struct IndicatorView: View {
             case .recording:
                 Circle().fill(.red).frame(width: 8, height: 8)
                 LevelBars(level: engine.level)
+                Text(model.latched ? "tap \(model.shortcut) to finish · esc to cancel" : "esc to cancel")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
             case .transcribing:
                 ProgressView().controlSize(.small)
                 Text("Transcribing")
