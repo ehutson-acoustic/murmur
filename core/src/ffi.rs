@@ -214,6 +214,35 @@ pub extern "C" fn murmur_default_cleanup_prompt() -> *mut c_char {
     out(crate::cleanup::DEFAULT_SYSTEM_PROMPT)
 }
 
+/// Stores an Anthropic API key in the Keychain (optional; see `api`). Returns null
+/// on success, or an error message. The key is never logged or handed back.
+///
+/// # Safety
+/// `key` must be a valid NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn murmur_api_key_set(key: *const c_char) -> *mut c_char {
+    let key = unsafe { arg(key) };
+    match crate::api::key_set(&key) {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => out(format!("{e:#}")),
+    }
+}
+
+/// Removes the stored API key. Returns null on success, or an error message.
+#[unsafe(no_mangle)]
+pub extern "C" fn murmur_api_key_clear() -> *mut c_char {
+    match crate::api::key_clear() {
+        Ok(()) => std::ptr::null_mut(),
+        Err(e) => out(format!("{e:#}")),
+    }
+}
+
+/// Whether an API key is stored.
+#[unsafe(no_mangle)]
+pub extern "C" fn murmur_api_key_present() -> bool {
+    crate::api::key_present()
+}
+
 /// Folder holding the config, history, log and models.
 #[unsafe(no_mangle)]
 pub extern "C" fn murmur_data_dir() -> *mut c_char {

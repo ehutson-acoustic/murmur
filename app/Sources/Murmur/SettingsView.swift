@@ -257,6 +257,9 @@ private struct ModelRow: View {
 private struct CleanupSettings: View {
     @State private var engine = Engine.shared
     @State private var system = SystemStatus.shared
+    @State private var apiKeyInput = ""
+    @State private var apiKeyStored = Engine.shared.apiKeyPresent
+    @State private var apiKeyError: String?
 
     /// On starts from the built-in prompt so there is something to edit; off clears the override.
     private var customPrompt: Binding<Bool> {
@@ -329,6 +332,45 @@ private struct CleanupSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             .disabled(!engine.config.cleanup)
+
+            Section {
+                if apiKeyStored {
+                    LabeledContent("API key") {
+                        HStack {
+                            Text("Stored in your Keychain").foregroundStyle(.secondary)
+                            Button("Remove") {
+                                apiKeyError = engine.removeApiKey()
+                                apiKeyStored = engine.apiKeyPresent
+                            }
+                        }
+                    }
+                } else {
+                    HStack {
+                        SecureField("API key", text: $apiKeyInput, prompt: Text("sk-ant-…"))
+                            .labelsHidden()
+                        Button("Save") {
+                            apiKeyError = engine.saveApiKey(apiKeyInput)
+                            if apiKeyError == nil { apiKeyInput = "" }
+                            apiKeyStored = engine.apiKeyPresent
+                        }
+                        .disabled(apiKeyInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+                if let apiKeyError {
+                    Text(apiKeyError).font(.caption).foregroundStyle(.red)
+                }
+                Toggle("Use my API key instead of Claude Code", isOn: $engine.config.useApiKey)
+                    .disabled(!apiKeyStored)
+            } header: {
+                Text("Anthropic API key (optional)")
+            } footer: {
+                Text(
+                    "Optional. Without a key Murmur uses your Claude Code login, as before. "
+                        + "With a key and this switch on, cleanup and voice commands go straight to the Anthropic API, "
+                        + "which skips starting Claude Code; if the API call fails, Murmur falls back to Claude Code. "
+                        + "API usage is billed to that key’s account. The key is kept in your Keychain, not in Murmur’s settings.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
 
             if system.claudePath == nil {
                 Label(

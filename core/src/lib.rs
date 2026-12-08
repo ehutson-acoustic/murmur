@@ -6,6 +6,7 @@
 
 pub mod logging;
 
+pub mod api;
 pub mod audio;
 pub mod cleanup;
 pub mod config;

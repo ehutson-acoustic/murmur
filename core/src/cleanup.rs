@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 
+use crate::api;
 use crate::config::Config;
 use crate::log;
 
@@ -85,7 +86,7 @@ static WARM: Mutex<Option<Warm>> = Mutex::new(None);
 /// the user speaking. Does nothing when cleanup is off. Replaces (and kills) any
 /// process started earlier.
 pub fn prewarm(cfg: &Config) {
-    let warm = if cfg.cleanup {
+    let warm = if cfg.cleanup && !api_ready(cfg) {
         match Warm::spawn(cfg, &system_prompt(cfg)) {
             Ok(w) => Some(w),
             Err(e) => {
@@ -134,6 +135,7 @@ pub fn clean(raw: &str, cfg: &Config, warm: Option<Warm>) -> Result<String> {
         &user_message(raw, cfg),
         warm,
         timeout,
+        cfg.use_api_key,
     )?;
     check_output(raw, &out, cfg)
 }
@@ -142,14 +144,39 @@ pub fn clean(raw: &str, cfg: &Config, warm: Option<Warm>) -> Result<String> {
 /// started with this model and prompt, otherwise a process started now. If the
 /// streamed call fails for any reason but the timeout, retries once with plain
 /// `claude -p` in the time that is left.
+///
+/// With `use_api` (the optional "use my API key" setting) and a stored key, the
+/// Messages API is tried first, for at most 60 % of `timeout` so the CLI keeps time
+/// to answer if the API does not. Any API failure is logged (no key, no text) and
+/// the CLI path below runs unchanged. `warm` is left alone until then; it is
+/// killed when dropped if the API answered.
 fn ask(
     model: &str,
     system: &str,
     message: &str,
     warm: Option<Warm>,
     timeout: Duration,
+    use_api: bool,
 ) -> Result<String> {
     let deadline = Instant::now() + timeout;
+    if use_api && let Some((url, key)) = api::credentials() {
+        // The cap, not a target: about one token per two characters of input is
+        // room for a cleanup and for most rewrites; a longer answer is cut off by
+        // the API and rejected there (never pasted half-finished).
+        let max_tokens = (message.chars().count() / 2).clamp(1024, 8192) as u32;
+        match api::complete(
+            &url,
+            &key,
+            model,
+            system,
+            message,
+            max_tokens,
+            timeout * 3 / 5,
+        ) {
+            Ok(out) => return Ok(out),
+            Err(e) => log!("API call failed, using the claude CLI: {e:#}"),
+        }
+    }
     let warm = warm.and_then(|mut w| w.usable(model, system).then_some(w));
     let streamed = match warm {
         Some(w) => Ok(w),
@@ -263,6 +290,12 @@ fn command_message(instruction: &str, selection: Option<&str>) -> String {
     }
 }
 
+/// The optional API path is on and a key is stored: no CLI process is pre-started
+/// then (a failed API call starts one on demand).
+fn api_ready(cfg: &Config) -> bool {
+    cfg.use_api_key && api::key_present()
+}
+
 /// The pre-started command process; separate from [`WARM`] so a command and a
 /// dictation queued at the same time do not kill each other's process.
 static COMMAND_WARM: Mutex<Option<Warm>> = Mutex::new(None);
@@ -270,11 +303,15 @@ static COMMAND_WARM: Mutex<Option<Warm>> = Mutex::new(None);
 /// Starts a `claude` process for the next [`apply_command`], like [`prewarm`]. Runs
 /// whether or not cleanup is on: commands always need Claude.
 pub fn prewarm_command(cfg: &Config) {
-    let warm = match Warm::spawn_model(&cfg.command_model, COMMAND_SYSTEM_PROMPT) {
-        Ok(w) => Some(w),
-        Err(e) => {
-            log!("could not pre-start claude for a command: {e:#}");
-            None
+    let warm = if api_ready(cfg) {
+        None
+    } else {
+        match Warm::spawn_model(&cfg.command_model, COMMAND_SYSTEM_PROMPT) {
+            Ok(w) => Some(w),
+            Err(e) => {
+                log!("could not pre-start claude for a command: {e:#}");
+                None
+            }
         }
     };
     let old = std::mem::replace(&mut *COMMAND_WARM.lock().unwrap(), warm);
@@ -328,6 +365,7 @@ fn run_command(
         &message,
         warm,
         timeout,
+        cfg.use_api_key,
     )?;
     let out = out.trim();
     if out.is_empty() {
@@ -927,6 +965,67 @@ mod tests {
         assert!(!cleanup.usable(&same_model.command_model, COMMAND_SYSTEM_PROMPT));
         let mut command = fake_command(&cfg, "x", "y");
         assert!(!command.usable(&cfg.claude_model, &system_prompt(&cfg)));
+    }
+
+    const API_OK: &str = r#"{"type":"message","content":[{"type":"text","text":"from the API"}],"stop_reason":"end_turn"}"#;
+
+    fn api_cfg() -> Config {
+        Config {
+            use_api_key: true,
+            ..Config::default()
+        }
+    }
+
+    #[test]
+    fn api_answers_when_enabled_and_the_cli_is_not_used() {
+        let (url, seen) = crate::api::tests::serve(200, API_OK, Duration::ZERO);
+        crate::api::test_credentials(&url, "sk-ant-TESTKEY1");
+        let cfg = api_cfg();
+        let w = fake_command(&cfg, "from the CLI", "from the CLI");
+        let out = run_command("fix", Some("hi"), &cfg, Some(w), Duration::from_secs(10)).unwrap();
+        assert_eq!(out, "from the API");
+        let body: serde_json::Value = serde_json::from_str(&seen.recv().unwrap().body).unwrap();
+        assert_eq!(body["model"], "claude-sonnet-5-5");
+        assert!(body["max_tokens"].as_u64().unwrap() >= 1024);
+    }
+
+    #[test]
+    fn api_failure_falls_back_to_the_cli() {
+        let (url, _seen) = crate::api::tests::serve(
+            401,
+            r#"{"type":"error","error":{"type":"authentication_error","message":"x"}}"#,
+            Duration::ZERO,
+        );
+        crate::api::test_credentials(&url, "sk-ant-TESTKEY2");
+        let cfg = api_cfg();
+        let w = fake_command(&cfg, "from the CLI", "from the CLI");
+        let out = run_command("fix", Some("hi"), &cfg, Some(w), Duration::from_secs(10)).unwrap();
+        assert_eq!(out, "from the CLI");
+    }
+
+    #[test]
+    fn slow_api_leaves_time_for_the_cli() {
+        let (url, _seen) = crate::api::tests::serve(200, API_OK, Duration::from_secs(8));
+        crate::api::test_credentials(&url, "sk-ant-TESTKEY3");
+        let cfg = api_cfg();
+        let w = fake_command(&cfg, "from the CLI", "from the CLI");
+        let started = Instant::now();
+        // 60 % of 5 s for the API, the rest for the CLI.
+        let out = run_command("fix", Some("hi"), &cfg, Some(w), Duration::from_secs(5)).unwrap();
+        assert_eq!(out, "from the CLI");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn api_is_not_contacted_unless_enabled() {
+        let (url, seen) = crate::api::tests::serve(200, API_OK, Duration::ZERO);
+        crate::api::test_credentials(&url, "sk-ant-TESTKEY4");
+        let cfg = Config::default();
+        assert!(!cfg.use_api_key);
+        let w = fake_command(&cfg, "from the CLI", "from the CLI");
+        let out = run_command("fix", Some("hi"), &cfg, Some(w), Duration::from_secs(10)).unwrap();
+        assert_eq!(out, "from the CLI");
+        assert!(seen.recv_timeout(Duration::from_millis(300)).is_err());
     }
 
     /// Calls the real CLI both ways: `cargo test --release -- --ignored live_`.

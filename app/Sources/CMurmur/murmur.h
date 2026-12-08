@@ -1,6 +1,7 @@
 // C interface of murmur-core (core/src/ffi.rs). Keep the two in step.
 // Strings returned by murmur_* must be released with murmur_free_string.
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef void (*murmur_event_cb)(const char *json, void *ctx);
@@ -17,6 +18,11 @@ void murmur_cancel_recording(void);
 char *murmur_get_config(void);
 char *murmur_set_config(const char *config_json);   // NULL on success
 char *murmur_default_cleanup_prompt(void);
+
+// Optional Anthropic API key, kept in the Keychain (never in the config, never returned).
+char *murmur_api_key_set(const char *key);           // NULL on success
+char *murmur_api_key_clear(void);                    // NULL on success
+bool murmur_api_key_present(void);
 
 char *murmur_history(uint32_t limit);                // JSON array, newest first
 void murmur_reclean(uint64_t id);                    // result arrives as a "recleaned" event

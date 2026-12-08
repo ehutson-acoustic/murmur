@@ -62,6 +62,8 @@ struct Config: Codable, Equatable {
     var commandHotkeyKeyCode: UInt32
     var commandHotkeyModifiers: UInt32
     var commandModel: String
+    /// Optional: use the stored Anthropic API key instead of the Claude Code CLI.
+    var useApiKey: Bool
 }
 
 struct Dictation: Codable, Identifiable, Hashable {
@@ -168,7 +170,8 @@ final class Engine {
             vocabulary: "", cleanup: true, claudeModel: "haiku", claudeTimeoutSecs: 15,
             cleanupPrompt: "", cleanupInstructions: "", replacements: [], cleanupMinWords: 0, localTidy: true, autoPaste: true, restoreClipboard: true, sounds: true,
             showIndicator: true, historyLimit: 500, handsFree: false, profiles: [],
-            commandHotkeyKeyCode: 49, commandHotkeyModifiers: 2560, commandModel: "sonnet")
+            commandHotkeyKeyCode: 49, commandHotkeyModifiers: 2560, commandModel: "sonnet",
+            useApiKey: false)
     }
 
     func start() {
@@ -370,6 +373,13 @@ final class Engine {
 
     /// The built-in cleanup system prompt, used while `config.cleanupPrompt` is empty.
     var defaultCleanupPrompt: String { take(murmur_default_cleanup_prompt()) ?? "" }
+
+    // The optional API key lives in the Keychain, handled by the core; the app only
+    // ever learns whether one is stored.
+    var apiKeyPresent: Bool { murmur_api_key_present() }
+    /// Returns an error message, or nil on success.
+    func saveApiKey(_ key: String) -> String? { take(murmur_api_key_set(key)) }
+    func removeApiKey() -> String? { take(murmur_api_key_clear()) }
 
     var dataDirectory: URL {
         URL(fileURLWithPath: take(murmur_data_dir()) ?? NSHomeDirectory())

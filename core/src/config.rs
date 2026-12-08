@@ -67,6 +67,10 @@ pub struct Config {
     /// Model for voice commands. Separate from `claude_model` because rewriting,
     /// translating and writing need a stronger model than tidying a transcript.
     pub command_model: String,
+    /// Optional: send cleanup and commands straight to the Anthropic API instead of
+    /// the Claude Code CLI, when an API key is stored in the Keychain (see `api`).
+    /// Any failure falls back to the CLI. The key itself is never in this file.
+    pub use_api_key: bool,
 }
 
 /// Overrides for dictations into particular apps.
@@ -136,6 +140,7 @@ impl Default for Config {
             command_hotkey_key_code: 49,
             command_hotkey_modifiers: 2048 | 512,
             command_model: "sonnet".into(),
+            use_api_key: false,
         }
     }
 }
@@ -295,6 +300,7 @@ mod tests {
             command_hotkey_key_code: NO_HOTKEY,
             command_hotkey_modifiers: 0,
             command_model: "opus".into(),
+            use_api_key: true,
         }
     }
 
