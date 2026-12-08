@@ -17,13 +17,17 @@ pub fn paste(text: &str, restore_clipboard: bool) -> Result<()> {
     std::thread::sleep(Duration::from_millis(40));
 
     let mut enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("keyboard: {e}"))?;
+    // On macOS, Key::Unicode looks the key up in the keyboard layout through the
+    // Text Input Sources API, which must run on the main thread: from this worker
+    // thread it traps and kills the app. Send the V key's virtual keycode instead
+    // (kVK_ANSI_V), which needs no lookup.
     #[cfg(target_os = "macos")]
-    let modifier = Key::Meta;
+    let (modifier, v) = (Key::Meta, Key::Other(9));
     #[cfg(not(target_os = "macos"))]
-    let modifier = Key::Control;
+    let (modifier, v) = (Key::Control, Key::Unicode('v'));
     enigo
         .key(modifier, Direction::Press)
-        .and_then(|_| enigo.key(Key::Unicode('v'), Direction::Click))
+        .and_then(|_| enigo.key(v, Direction::Click))
         .and_then(|_| enigo.key(modifier, Direction::Release))
         .map_err(|e| anyhow!("sending the paste shortcut: {e}"))?;
 
