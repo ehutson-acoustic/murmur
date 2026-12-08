@@ -15,9 +15,20 @@ Requirements:
 - [Claude Code](https://claude.com/claude-code), signed in once in a terminal, for cleanup
 
 ```sh
-make install     # builds build/Murmur.app and copies it to ~/Applications
-open ~/Applications/Murmur.app
+make setup       # checks tools, creates the signing certificate, downloads the model
+make run         # builds, installs to ~/Applications and opens Murmur
 ```
+
+Run `make` on its own to list every target. The ones you'll use most:
+
+| Target | |
+|---|---|
+| `make try SAY="..."` | Speaks the text with `say` and runs it through the engine, without the app |
+| `make check` | fmt, clippy, tests and the Swift build; run before committing |
+| `make logs` | Follows the engine log |
+| `make restart` | Reopens the installed app without rebuilding |
+| `make reset-permissions` | Makes macOS ask for Microphone and Accessibility again |
+| `make uninstall` | Removes the app and keeps your data |
 
 On first launch, Settings opens with a setup checklist:
 
